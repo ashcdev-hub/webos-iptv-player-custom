@@ -200,3 +200,13 @@ LAN page, settings changes applying live, persistence across app
 restarts and TV reboots. Upstream sync is manual: cherry-pick or
 rebase the fork delta (rename + filters + theme + LAN dashboard)
 onto new upstream releases when desired.
+
+## Related TV setup outside this fork
+
+Glasshouse Home runs from a local clone with deployed-only patches
+(see the clone's `LOCAL-PATCHES.md`). Its wallpaper choice is a
+50-picture shuffle collection of Wallhaven nature images rotating
+every 5 minutes; the images are pulled, cropped, and resized on the
+Mac and uploaded over Glasshouse's LAN API, so the TV makes no
+external wallpaper requests. The fetch script, provenance list, and
+refresh runbook live in `~/Desktop/lg-oled/wallpapers/`.
