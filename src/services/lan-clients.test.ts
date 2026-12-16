@@ -27,6 +27,46 @@ const { storageMock, fetchWithTimeoutMock } = vi.hoisted(() => ({
     getLlmConfig: vi.fn(),
     setLlmConfig: vi.fn(),
     remove: vi.fn(),
+    getLocalePreference: vi.fn(() => 'system'),
+    setLocalePreference: vi.fn(),
+    getTheme: vi.fn(() => 'black-white'),
+    setTheme: vi.fn(),
+    getCustomThemes: vi.fn(() => []),
+    setCustomThemes: vi.fn(() => true),
+    getOverlayStyle: vi.fn(() => 'dark'),
+    setOverlayStyle: vi.fn(),
+    getTextSize: vi.fn(() => '100'),
+    setTextSize: vi.fn(),
+    getAnimationMode: vi.fn(() => 'reduced'),
+    setAnimationMode: vi.fn(),
+    getGuideLayout: vi.fn(() => 'schedule'),
+    setGuideLayout: vi.fn(),
+    getTzMode: vi.fn(() => 'device'),
+    setTzMode: vi.fn(),
+    getEpgOffsets: vi.fn(() => ({})),
+    setEpgOffsets: vi.fn(),
+    getAutoPlay: vi.fn(() => false),
+    setAutoPlay: vi.fn(),
+    getLivePreview: vi.fn(() => false),
+    setLivePreview: vi.fn(),
+    getChannelCycleMode: vi.fn(() => 'global'),
+    setChannelCycleMode: vi.fn(),
+    getVideoQuality: vi.fn(() => 'auto'),
+    setVideoQuality: vi.fn(),
+    getHeaderPlayback: vi.fn(() => 'luna'),
+    setHeaderPlayback: vi.fn(),
+    getLiveReconnectAttempts: vi.fn(() => 3),
+    setLiveReconnectAttempts: vi.fn(),
+    getNumberEntryOsdTimeoutMs: vi.fn(() => 1200),
+    setNumberEntryOsdTimeoutMs: vi.fn(),
+    getPlayerOsdTimeoutMs: vi.fn(() => 5000),
+    setPlayerOsdTimeoutMs: vi.fn(),
+    getPlaylistRefreshIntervalHours: vi.fn(() => 6),
+    setPlaylistRefreshIntervalHours: vi.fn(),
+    getEpgRefreshIntervalHours: vi.fn(() => 6),
+    setEpgRefreshIntervalHours: vi.fn(),
+    getXtreamCatalogRefreshIntervalHours: vi.fn(() => 6),
+    setXtreamCatalogRefreshIntervalHours: vi.fn(),
   },
   fetchWithTimeoutMock: vi.fn(),
 }));
@@ -56,7 +96,12 @@ storageMock.setLlmConfig.mockImplementation((config: unknown) => {
   return true;
 });
 
-vi.mock('../services/storage-service', () => ({ StorageService: storageMock }));
+vi.mock('../services/storage-service', () => ({
+  StorageService: storageMock,
+  LIVE_RECONNECT_ATTEMPT_OPTIONS: [-1, 0, 1, 2, 3, 4, 5],
+  REFRESH_INTERVAL_HOUR_OPTIONS: [0, 1, 3, 6, 12, 24],
+  XTREAM_CATALOG_REFRESH_HOUR_OPTIONS: [1, 3, 6, 12, 24],
+}));
 vi.mock('../utils/fetch-helper', () => ({ fetchWithTimeout: fetchWithTimeoutMock }));
 const guardedSourceIds = vi.hoisted(() => new Set<string>());
 vi.mock('../services/parental-control', () => ({
@@ -376,6 +421,7 @@ describe('SetupClient.applyPendingActions', () => {
         apiKeyConfigured: false,
         extraHeadersConfigured: false,
       },
+      settings: expect.objectContaining({ theme: 'black-white', locale: 'system' }),
     });
   });
 
@@ -599,6 +645,65 @@ describe('SetupClient.applyPendingActions', () => {
     });
     expect(saved[1].id).not.toBe('x1');
     expect(saved[1].xtream).toEqual({ username: 'u2', password: 'p2', liveOutput: 'ts' });
+  });
+
+  it('applies set-xtream-categories and app-settings patches from the phone', async () => {
+    storageMock.playlists = [{
+      id: 'x1',
+      name: 'host',
+      url: 'http://host',
+      source: 'xtream',
+      xtream: {
+        username: 'u1',
+        password: 'p1',
+        liveOutput: 'ts',
+        seriesCategories: { mode: 'exclude', ids: ['s-old'] },
+      },
+    }];
+    fetchWithTimeoutMock
+      .mockResolvedValueOnce(jsonResponse([
+        {
+          id: 9,
+          type: 'set-xtream-categories',
+          accountId: 'x1',
+          vodCategories: { mode: 'exclude', ids: ['v2'] },
+          seriesCategories: null,
+        },
+        {
+          id: 10,
+          type: 'app-settings',
+          patch: { theme: 'ember', autoPlay: true, epgRefreshHours: 12 },
+        },
+      ]))
+      .mockResolvedValue(jsonResponse({ updated: true }));
+    const onSettingsChanged = vi.fn();
+
+    await expect(SetupClient.applyPendingActions(onSettingsChanged)).resolves.toBe(true);
+
+    const saved = storageMock.setPlaylists.mock.calls.at(-1)![0] as typeof storageMock.playlists;
+    expect(saved[0].xtream?.vodCategories).toEqual({ mode: 'exclude', ids: ['v2'] });
+    expect(saved[0].xtream?.seriesCategories).toBeUndefined();
+    expect(storageMock.setTheme).toHaveBeenCalledWith('ember');
+    expect(storageMock.setAutoPlay).toHaveBeenCalledWith(true);
+    expect(storageMock.setEpgRefreshIntervalHours).toHaveBeenCalledWith(12);
+    expect(onSettingsChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ display: true }),
+    );
+  });
+
+  it('acknowledges an empty app-settings patch instead of leaving it pending', async () => {
+    fetchWithTimeoutMock
+      .mockResolvedValueOnce(jsonResponse([
+        { id: 11, type: 'app-settings', patch: {} },
+      ]))
+      .mockResolvedValue(jsonResponse({ updated: true }));
+    const onSettingsChanged = vi.fn();
+
+    await expect(SetupClient.applyPendingActions(onSettingsChanged)).resolves.toBe(false);
+
+    expect(onSettingsChanged).not.toHaveBeenCalled();
+    const urls = fetchWithTimeoutMock.mock.calls.map(call => String(call[0]));
+    expect(urls.some(url => url.includes('/setup-actions/11'))).toBe(true);
   });
 
   it('removes an Xtream account and publishes the updated state', async () => {

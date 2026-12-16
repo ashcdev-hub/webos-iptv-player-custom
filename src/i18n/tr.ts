@@ -140,6 +140,7 @@ export const TR_MESSAGES = {
   'epg.catchupUnavailable': 'Bu program Geri İzle ile izlenemiyor.',
   'catalog.continueWatching': 'İzlemeye Devam Et',
   'catalog.sortBy': 'Sırala',
+  'catalog.manageCategories': 'Kategorileri yönet',
   'catalog.sortDefault': 'Varsayılan',
   'catalog.sortAdded': 'Eklenme tarihi',
   'catalog.sortRating': 'Puan',
@@ -739,6 +740,8 @@ export const TR_MESSAGES = {
   'duration.hoursMinutes': '{hours} sa {minutes} dk',
   'duration.minutes': '{minutes} dk',
   'liveCategories.title': 'Canlı kategoriler',
+  'vodCategories.title': 'Film kategorileri',
+  'seriesCategories.title': 'Dizi kategorileri',
   'liveCategories.all': 'Tümü',
   'liveCategories.summary': '{count}/{total}',
   'liveCategories.newBadge': {

@@ -1,5 +1,13 @@
 import { createLogger } from '../logger';
-import type { AiState, ManualEpgSource, SetupState } from '../shared/setup';
+import type {
+  AiState,
+  AppSettingsState,
+  ManualEpgSource,
+  SetupCategoryFilter,
+  SetupCustomTheme,
+  SetupState,
+} from '../shared/setup';
+import { categoryFilterValue, parseAppSettingsPatch, parseThemesList } from './actions';
 import {
   booleanValue,
   httpUrl,
@@ -14,6 +22,65 @@ export type { AiState, ManualEpgSource, OnlineSubtitleState, SetupState } from '
 
 function defaultAiState(): AiState {
   return { baseUrl: '', model: '', apiKeyConfigured: false, extraHeadersConfigured: false };
+}
+
+function defaultAppSettings(): AppSettingsState {
+  return {
+    locale: 'system', theme: '', themes: [], customThemes: [],
+    overlayStyle: '', textSize: '', animationMode: '', guideLayout: '', tzMode: '',
+    epgOffsets: {}, autoPlay: false, livePreview: false, channelCycleMode: '',
+    videoQuality: '', headerPlayback: '', liveReconnectAttempts: 0,
+    numberEntryOsdTimeoutMs: 0, playerOsdTimeoutMs: 0,
+    playlistRefreshHours: 0, epgRefreshHours: 0, xtreamCatalogRefreshHours: 0,
+    aiEnabled: false, aiSearchExpansion: false, aiProgramGenres: false,
+    aiDailyRequestCap: 0, aiDailyTokenCap: 0, aiContextTokens: 0,
+  };
+}
+
+// Like the AI state, a bad field drops to no filter instead of rejecting the
+// whole snapshot, which would stall every phone action.
+function categoryFilterState(value: unknown, field: string): SetupCategoryFilter | undefined {
+  if (value === undefined) return undefined;
+  try {
+    return categoryFilterValue(value, field);
+  } catch (e) {
+    log.warn('Invalid category filter; dropping it', 'event=setup.category_filter.invalid',
+      'reason=' + (e instanceof Error ? e.message.replace(/\s+/g, '_') : 'unknown'));
+    return undefined;
+  }
+}
+
+function appSettingsState(value: unknown): AppSettingsState {
+  if (value === undefined) return defaultAppSettings();
+  try {
+    const input = objectValue(value);
+    return {
+      ...defaultAppSettings(),
+      ...parseAppSettingsPatch(input),
+      themes: parseThemesList(input.themes),
+    };
+  } catch (e) {
+    log.warn('Invalid app settings state; publishing defaults', 'event=setup.app_settings.invalid',
+      'reason=' + (e instanceof Error ? e.message.replace(/\s+/g, '_') : 'unknown'));
+    return defaultAppSettings();
+  }
+}
+
+function cloneCategoryFilter(filter: SetupCategoryFilter | undefined): SetupCategoryFilter | undefined {
+  return filter ? { mode: filter.mode, ids: filter.ids.slice() } : undefined;
+}
+
+function cloneCustomThemes(themes: SetupCustomTheme[]): SetupCustomTheme[] {
+  return themes.map(theme => ({ ...theme, seeds: { ...theme.seeds } }));
+}
+
+function cloneAppSettings(settings: AppSettingsState): AppSettingsState {
+  return {
+    ...settings,
+    themes: settings.themes.map(theme => ({ ...theme })),
+    customThemes: cloneCustomThemes(settings.customThemes),
+    epgOffsets: { ...settings.epgOffsets },
+  };
 }
 
 // A missing or invalid AI state falls back to the default: a bad AI field
@@ -83,12 +150,18 @@ export function parseSetupState(value: unknown): SetupState {
   });
   const xtreamAccounts = input.xtreamAccounts.map(value => {
     const item = objectValue(value);
+    const liveCategories = categoryFilterState(item.liveCategories, 'live categories');
+    const vodCategories = categoryFilterState(item.vodCategories, 'movie categories');
+    const seriesCategories = categoryFilterState(item.seriesCategories, 'series categories');
     return {
       id: stringValue(item.id, 'Xtream id', 120),
       name: stringValue(item.name, 'Xtream name', 120),
       serverUrl: httpUrl(item.serverUrl, 'server URL'),
       username: stringValue(item.username, 'username', 256),
       ...enabledState(item.enabled),
+      ...(liveCategories ? { liveCategories } : {}),
+      ...(vodCategories ? { vodCategories } : {}),
+      ...(seriesCategories ? { seriesCategories } : {}),
     };
   });
   if (input.uploadedPlaylists !== undefined &&
@@ -134,6 +207,7 @@ export function parseSetupState(value: unknown): SetupState {
       ),
     },
     ai: aiState(input.ai),
+    settings: appSettingsState(input.settings),
   };
 }
 
@@ -153,12 +227,18 @@ export class SetupStateStore {
       opensubtitlesUsername: '',
     },
     ai: defaultAiState(),
+    settings: defaultAppSettings(),
   };
 
   set(state: SetupState): void {
     this.state = {
       playlists: state.playlists.map(item => ({ ...item })),
-      xtreamAccounts: state.xtreamAccounts.map(item => ({ ...item })),
+      xtreamAccounts: state.xtreamAccounts.map(item => ({
+        ...item,
+        liveCategories: cloneCategoryFilter(item.liveCategories),
+        vodCategories: cloneCategoryFilter(item.vodCategories),
+        seriesCategories: cloneCategoryFilter(item.seriesCategories),
+      })),
       uploadedPlaylists: state.uploadedPlaylists.map(item => ({ ...item })),
       manualEpgSources: state.manualEpgSources.map(item => ({
         url: item.url,
@@ -166,13 +246,19 @@ export class SetupStateStore {
       })),
       onlineSubtitles: { ...state.onlineSubtitles },
       ai: { ...state.ai },
+      settings: cloneAppSettings(state.settings ?? defaultAppSettings()),
     };
   }
 
   get(): SetupState {
     return {
       playlists: this.state.playlists.map(item => ({ ...item })),
-      xtreamAccounts: this.state.xtreamAccounts.map(item => ({ ...item })),
+      xtreamAccounts: this.state.xtreamAccounts.map(item => ({
+        ...item,
+        liveCategories: cloneCategoryFilter(item.liveCategories),
+        vodCategories: cloneCategoryFilter(item.vodCategories),
+        seriesCategories: cloneCategoryFilter(item.seriesCategories),
+      })),
       uploadedPlaylists: this.state.uploadedPlaylists.map(item => ({ ...item })),
       manualEpgSources: this.state.manualEpgSources.map(item => ({
         url: item.url,
@@ -180,6 +266,7 @@ export class SetupStateStore {
       })),
       onlineSubtitles: { ...this.state.onlineSubtitles },
       ai: { ...this.state.ai },
+      settings: cloneAppSettings(this.state.settings ?? defaultAppSettings()),
     };
   }
 }

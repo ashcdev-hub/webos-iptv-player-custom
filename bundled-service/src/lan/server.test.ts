@@ -245,7 +245,7 @@ describe('setup state', () => {
     expect((await fetch(`${baseUrl}/setup-state`)).status).toBe(403);
     const get = await fetch(`${baseUrl}/setup-state?token=${setupToken}`);
     expect(get.status).toBe(200);
-    expect(await get.json()).toEqual(state);
+    expect(await get.json()).toEqual({ ...state, settings: expect.anything() });
   });
 
   it('strips credential fields from snapshots', async () => {

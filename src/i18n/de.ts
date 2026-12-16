@@ -142,6 +142,7 @@ export const DE_MESSAGES = {
   'epg.catchupUnavailable': 'Diese Sendung ist nicht als Replay verfügbar.',
   'catalog.continueWatching': 'Weiterschauen',
   'catalog.sortBy': 'Sortieren nach',
+  'catalog.manageCategories': 'Kategorien verwalten',
   'catalog.sortDefault': 'Standard',
   'catalog.sortAdded': 'Hinzugefügt am',
   'catalog.sortRating': 'Bewertung',
@@ -754,6 +755,8 @@ export const DE_MESSAGES = {
   'duration.hoursMinutes': '{hours} Std. {minutes} Min.',
   'duration.minutes': '{minutes} Min.',
   'liveCategories.title': 'Live-Kategorien',
+  'vodCategories.title': 'Film-Kategorien',
+  'seriesCategories.title': 'Serien-Kategorien',
   'liveCategories.all': 'Alle',
   'liveCategories.summary': '{count} von {total}',
   'liveCategories.newBadge': {

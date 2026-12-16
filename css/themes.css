@@ -38,6 +38,28 @@
   --border: #2a2a3e;
 }
 
+[data-theme="black-white"] {
+  --bg-primary: #000000;
+  --catalog-hero-scrim-rgb: 0 0 0;
+  --bg-secondary: #0a0a0a;
+  --bg-tertiary: #141414;
+  --bg-card: #1a1a1a;
+  --text-primary: #ffffff;
+  --text-secondary: #d4d4d4;
+  --text-muted: #8a8a8a;
+  --accent: #ffffff;
+  --accent-dim: #595959;
+  --catalog-sort-selected-bg: #595959;
+  --accent-rgb: 255 255 255;
+  --accent-glow: rgb(var(--accent-rgb) / 0.3);
+  --danger: #ff4757;
+  --danger-rgb: 255 71 87;
+  --success: #2ed573;
+  --warning: #ffa502;
+  --warning-rgb: 255 165 2;
+  --border: #2a2a2a;
+}
+
 [data-theme="ember"] {
   --bg-primary: #14110f;
   --catalog-hero-scrim-rgb: 20 17 15;
@@ -399,6 +421,7 @@
 
 /* Scrollbars follow muted text on dark themes. Light themes use a softer
    midpoint so a persistent native scrollbar does not become a dark divider. */
+[data-theme="black-white"],
 [data-theme="midnight"],
 [data-theme="ember"],
 [data-theme="emerald"],
@@ -439,6 +462,7 @@
 
 /* Non-default themes map catalog chrome onto their own palette. Midnight keeps
    the original catalog colors declared in main.css. */
+[data-theme="black-white"],
 [data-theme="ember"],
 [data-theme="emerald"],
 [data-theme="amethyst"],

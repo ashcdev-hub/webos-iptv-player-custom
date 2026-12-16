@@ -1,10 +1,10 @@
 {
-  "id": "com.lennylxx.iptv",
+  "id": "com.ash.iptvplayer",
   "version": "1.20.0",
-  "vendor": "lennylxx",
+  "vendor": "ash",
   "type": "web",
   "main": "index.html",
-  "title": "webOS IPTV Player",
+  "title": "IPTV Player Custom",
   "appDescription": "IPTV player with M3U, Xtream, XMLTV, and catch-up.",
   "icon": "icon.png",
   "largeIcon": "largeIcon.png",

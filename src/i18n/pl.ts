@@ -146,6 +146,7 @@ export const PL_MESSAGES = {
   'epg.catchupUnavailable': 'Tego programu nie można odtworzyć wstecz.',
   'catalog.continueWatching': 'Oglądaj dalej',
   'catalog.sortBy': 'Sortowanie',
+  'catalog.manageCategories': 'Zarządzaj kategoriami',
   'catalog.sortDefault': 'Domyślne',
   'catalog.sortAdded': 'Data dodania',
   'catalog.sortRating': 'Ocena',
@@ -784,6 +785,8 @@ export const PL_MESSAGES = {
   'duration.hoursMinutes': '{hours} godz. {minutes} min',
   'duration.minutes': '{minutes} min',
   'liveCategories.title': 'Kategorie na żywo',
+  'vodCategories.title': 'Kategorie filmów',
+  'seriesCategories.title': 'Kategorie seriali',
   'liveCategories.all': 'Wszystkie',
   'liveCategories.summary': '{count} z {total}',
   'liveCategories.newBadge': {

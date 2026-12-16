@@ -160,7 +160,8 @@ function pruneLiveCategorySnapshots(previous: PlaylistEntry[], playlists: Playli
     if (key && (!before.has(pl.id) || before.get(pl.id) === key)) keep.add(pl.id);
   }
   const all = userData ? userData.liveCategorySnapshots : fallbackLiveCategorySnapshots;
-  const removed = Object.keys(all).filter(id => !keep.has(id));
+  // Snapshot keys may carry a |vod / |series kind suffix after the account id.
+  const removed = Object.keys(all).filter(id => !keep.has(id.replace(/\|(vod|series)$/, '')));
   if (!removed.length) return;
   for (const id of removed) delete all[id];
   if (userData) {

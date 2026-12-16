@@ -190,6 +190,9 @@
                 autocomplete="current-password" required>
             </label>
           </div>
+          <button class="config-load" type="button" id="xtream-load-categories"
+            data-message="loadCategories">Load categories</button>
+          <div id="xtream-categories" hidden></div>
           <button class="config-save" type="submit" data-message="addAccount">Add account</button>
           <p class="config-status" aria-live="polite"></p>
         </form>
@@ -284,6 +287,16 @@
           <div class="config-provider-status" data-message="aiIntro">Optional features powered by an AI model you choose, such as AI search and translation. After saving, turn on “Use AI features” in the TV’s settings, which also explain what each feature sends.</div>
           <button class="config-save" type="submit"
             data-message="saveAiSettings">Save AI settings</button>
+          <p class="config-status" aria-live="polite"></p>
+        </form>
+      </details>
+
+      <details class="config-group">
+        <summary><span class="config-type">APP</span><span data-message="appSettings">App settings</span></summary>
+        <form class="config-fields" data-action="app-settings" id="app-settings-form">
+          <div id="app-settings-controls"></div>
+          <button class="config-save" type="submit"
+            data-message="saveAppSettings">Save app settings</button>
           <p class="config-status" aria-live="polite"></p>
         </form>
       </details>

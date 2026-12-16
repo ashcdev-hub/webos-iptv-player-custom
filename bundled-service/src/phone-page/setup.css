@@ -389,6 +389,61 @@ body {
   border-color: #4c7eff;
   box-shadow: 0 0 0 3px rgba(76, 126, 255, 0.12);
 }
+.config-load {
+  width: 100%;
+  margin-top: 12px;
+  padding: 9px 14px;
+  color: #315fc9;
+  background: #eef4ff;
+  border: 1px solid #a9c0f5;
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+.config-load:disabled { cursor: default; opacity: 0.65; }
+.configured-categories {
+  flex: 0 0 auto;
+  padding: 7px 10px;
+  color: #315fc9;
+  background: #eef4ff;
+  border: 1px solid #a9c0f5;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 12px;
+}
+#xtream-categories { margin-top: 10px; }
+.xtream-category-section {
+  margin-top: 12px;
+  padding: 12px;
+  background: #ffffff;
+  border: 1px solid #dce2ed;
+  border-radius: 8px;
+}
+.xtream-category-title { color: #1a2138; font-size: 13px; font-weight: 600; }
+.xtream-category-count { margin-top: 2px; color: #8a93a8; font-size: 12px; }
+.xtream-category-list { margin-top: 8px; max-height: 240px; overflow-y: auto; }
+.xtream-category-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 2px;
+  color: #1a2138;
+  font-size: 13px;
+  cursor: pointer;
+}
+.xtream-category-row input { flex: 0 0 auto; width: 18px; height: 18px; }
+.app-settings-heading { margin-top: 16px; color: #1a2138; font-size: 13px; font-weight: 600; }
+.custom-theme-editor {
+  margin-top: 10px;
+  padding: 12px;
+  background: #ffffff;
+  border: 1px solid #dce2ed;
+  border-radius: 8px;
+}
+.config-checkbox { width: 20px; height: 20px; }
+.epg-offset-url { margin-top: 12px; color: #4c5875; font-size: 12px; word-break: break-all; }
 .config-provider-status {
   margin-top: 10px;
   color: #8a93a8;

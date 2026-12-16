@@ -11,7 +11,7 @@ import { connectCdpWithAresFallback } from '../scripts/cdp-client.mjs';
 import { bounded, boundedCall } from './app-teardown.mjs';
 import { importTv, TV_KEYS_PER_ROUND } from './render-tv.mjs';
 
-const app = 'com.lennylxx.iptv';
+const app = 'com.ash.iptvplayer';
 const tv = fileURLToPath(new URL('../scripts/tv.sh', import.meta.url));
 const out = fileURLToPath(new URL('../test-output/benchmarks/', import.meta.url));
 const run = promisify(execFile);

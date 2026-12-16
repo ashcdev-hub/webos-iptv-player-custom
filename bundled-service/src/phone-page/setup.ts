@@ -1,7 +1,10 @@
 // The Setup tab: pairing, sources, EPG, online subtitles, AI settings, and
 // M3U uploads; also the language menu and the page's static strings.
 import { uploadPath, type UploadListItem } from '../shared/upload';
-import type { AiState, ManualEpgSource, OnlineSubtitleState, SetupActionPayload, SetupState } from '../shared/setup';
+import type {
+  AiState, AppSettingsState, ManualEpgSource, OnlineSubtitleState, SetupActionPayload,
+  SetupCategory, SetupCategoryFilter, SetupCustomTheme, SetupCustomThemeSeeds, SetupState,
+} from '../shared/setup';
 import { authenticatedUrl, onTokenRejected, onTokenReplaced, rejectSetupToken, setSetupToken, setupToken } from './auth';
 import { isLocale, locale, LOCALE_CODES, localeName, setLocale, tr, trPlural, type Locale, type MessageKey } from './i18n';
 import * as remote from './remote';
@@ -93,6 +96,11 @@ languageResults.addEventListener('click', event => {
 });
 
 const aiForm = query<HTMLFormElement>('[data-action="ai"]');
+const xtreamForm = query<HTMLFormElement>('[data-action="xtream"]');
+const xtreamLoadCategories = byId<HTMLButtonElement>('xtream-load-categories');
+const xtreamCategories = byId('xtream-categories');
+const appSettingsForm = byId<HTMLFormElement>('app-settings-form');
+const appSettingsControls = byId('app-settings-controls');
 const epgSourceList = byId('epg-source-list');
 const addEpgSource = byId<HTMLButtonElement>('add-epg-source');
 
@@ -101,6 +109,7 @@ let manualEpgSources: ManualEpgSource[] = [];
 let epgPlaylists: Array<{ id: string; name: string }> = [];
 let epgDirty = false;
 let lastState: Partial<SetupState> | null = null;
+let loadedCategories: { live: SetupCategory[]; vod: SetupCategory[]; series: SetupCategory[] } | null = null;
 
 function closeLanguageMenu(): void {
   languageMenu.hidden = true;
@@ -418,8 +427,640 @@ function submitEpgSetup(form: HTMLFormElement): void {
   save(form, { type: 'manual-epg-sources', sources }, () => { epgDirty = false; });
 }
 
+type CategoryKind = 'live' | 'vod' | 'series';
+const CATEGORY_KINDS: Array<{
+  kind: CategoryKind;
+  titleKey: MessageKey;
+  field: 'liveCategories' | 'vodCategories' | 'seriesCategories';
+}> = [
+  { kind: 'live', titleKey: 'liveCategories', field: 'liveCategories' },
+  { kind: 'vod', titleKey: 'moviesCategoriesTitle', field: 'vodCategories' },
+  { kind: 'series', titleKey: 'seriesCategoriesTitle', field: 'seriesCategories' },
+];
+
+function normalizeServerUrl(value: string): string {
+  return value.trim().replace(/\/+$/, '');
+}
+
+function findXtreamAccount(serverUrl: string, username: string):
+  SetupState['xtreamAccounts'][number] | undefined {
+  if (!lastState) return undefined;
+  const normalized = normalizeServerUrl(serverUrl);
+  const name = username.trim();
+  for (const account of lastState.xtreamAccounts || []) {
+    if (normalizeServerUrl(account.serverUrl) === normalized && account.username === name) return account;
+  }
+  return undefined;
+}
+
+function categoryChecked(category: SetupCategory, filter: SetupCategoryFilter | undefined): boolean {
+  if (!filter) return true;
+  const listed = filter.ids.indexOf(category.id) >= 0;
+  return filter.mode === 'include' ? listed : !listed;
+}
+
+function updateCategoryCount(kind: CategoryKind): void {
+  const section = xtreamCategories.querySelector<HTMLElement>(`[data-cat-section="${kind}"]`);
+  if (!section) return;
+  const countEl = section.querySelector('.xtream-category-count');
+  if (!countEl) return;
+  let checked = 0;
+  section.querySelectorAll<HTMLInputElement>('input[data-cat-kind]').forEach((input) => {
+    if (input.checked) checked += 1;
+  });
+  countEl.textContent = tr('categoriesSelected', { count: checked });
+}
+
+function clearLoadedCategories(): void {
+  loadedCategories = null;
+  clear(xtreamCategories);
+  xtreamCategories.hidden = true;
+}
+
+function renderXtreamCategories(
+  data: { live: SetupCategory[]; vod: SetupCategory[]; series: SetupCategory[] },
+  serverUrl: string,
+  username: string,
+): void {
+  loadedCategories = { live: data.live || [], vod: data.vod || [], series: data.series || [] };
+  clear(xtreamCategories);
+  const account = findXtreamAccount(serverUrl, username);
+  for (const info of CATEGORY_KINDS) {
+    const kind = info.kind;
+    const categories = loadedCategories[kind];
+    const filter = account ? account[info.field] : undefined;
+    const section = document.createElement('div');
+    section.className = 'xtream-category-section';
+    section.dataset.catSection = kind;
+    const title = document.createElement('div');
+    title.className = 'xtream-category-title';
+    title.textContent = tr(info.titleKey);
+    section.appendChild(title);
+    const count = document.createElement('div');
+    count.className = 'xtream-category-count';
+    section.appendChild(count);
+    const searchLabel = document.createElement('label');
+    searchLabel.className = 'config-field';
+    const searchText = document.createElement('span');
+    searchText.textContent = tr('searchCategories');
+    searchLabel.appendChild(searchText);
+    const search = document.createElement('input');
+    search.className = 'config-input';
+    search.type = 'search';
+    search.placeholder = tr('searchCategories');
+    search.setAttribute('aria-label', tr('searchCategories'));
+    search.dataset.catSearch = kind;
+    searchLabel.appendChild(search);
+    section.appendChild(searchLabel);
+    const listEl = document.createElement('div');
+    listEl.className = 'xtream-category-list';
+    for (const category of categories) {
+      const row = document.createElement('label');
+      row.className = 'xtream-category-row';
+      row.dataset.catSearchText = category.name.toLowerCase();
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.dataset.catKind = kind;
+      input.dataset.catId = category.id;
+      input.checked = categoryChecked(category, filter);
+      input.addEventListener('change', () => updateCategoryCount(kind));
+      const text = document.createElement('span');
+      text.textContent = category.name;
+      row.appendChild(input);
+      row.appendChild(text);
+      listEl.appendChild(row);
+    }
+    search.addEventListener('input', () => {
+      const queryText = search.value.trim().toLowerCase();
+      listEl.querySelectorAll<HTMLElement>('.xtream-category-row').forEach((row) => {
+        const name = row.dataset.catSearchText || '';
+        row.hidden = queryText === '' || name.indexOf(queryText) >= 0 ? false : true;
+      });
+    });
+    section.appendChild(listEl);
+    xtreamCategories.appendChild(section);
+    updateCategoryCount(kind);
+  }
+  xtreamCategories.hidden = false;
+}
+
+xtreamLoadCategories.addEventListener('click', () => {
+  const status = query('.config-status', xtreamForm);
+  const serverUrl = field(xtreamForm, 'serverUrl').value.trim();
+  const username = field(xtreamForm, 'username').value.trim();
+  const password = field(xtreamForm, 'password').value;
+  if (!xtreamForm.reportValidity() || !serverUrl || !username || !password) {
+    status.className = 'config-status err';
+    setMessage(status, 'categoriesLoadFailed');
+    return;
+  }
+  xtreamLoadCategories.disabled = true;
+  status.className = 'config-status';
+  setMessage(status, 'categoriesLoading');
+  fetch(authenticatedUrl(ROUTES.setupXtreamCategories), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ serverUrl, username, password }),
+  }).then(response => response.json().then((data: {
+    live: SetupCategory[]; vod: SetupCategory[]; series: SetupCategory[];
+  }) => {
+    if (!response.ok) throw new Error('categories');
+    return data;
+  })).then((data) => {
+    xtreamLoadCategories.disabled = false;
+    status.textContent = '';
+    status.dataset.messageKey = '';
+    status.dataset.messageDetail = '';
+    renderXtreamCategories(data, serverUrl, username);
+  }).catch(() => {
+    xtreamLoadCategories.disabled = false;
+    status.className = 'config-status err';
+    setMessage(status, 'categoriesLoadFailed');
+  });
+});
+
+function submitXtreamSetup(form: HTMLFormElement): void {
+  if (!form.reportValidity()) return;
+  const status = query('.config-status', form);
+  const serverUrl = field(form, 'serverUrl').value;
+  const username = field(form, 'username').value;
+  const password = field(form, 'password').value;
+  if (loadedCategories && !xtreamCategories.hidden) {
+    const unticked: Record<string, string[]> = {};
+    for (const info of CATEGORY_KINDS) {
+      const checkedIds: string[] = [];
+      const untickedIds: string[] = [];
+      xtreamCategories.querySelectorAll<HTMLInputElement>(`input[data-cat-kind="${info.kind}"]`)
+        .forEach((input) => {
+          if (input.checked) checkedIds.push(input.dataset.catId || '');
+          else untickedIds.push(input.dataset.catId || '');
+        });
+      unticked[info.kind] = untickedIds;
+      if (checkedIds.length === 0) {
+        status.className = 'config-status err';
+        setMessage(status, 'selectCategory');
+        return;
+      }
+    }
+    const matched = findXtreamAccount(serverUrl, username);
+    if (matched) {
+      const payload: Extract<SetupActionPayload, { type: 'set-xtream-categories' }> = {
+        type: 'set-xtream-categories',
+        accountId: matched.id,
+        liveCategories: unticked.live.length ? { mode: 'exclude', ids: unticked.live.slice() } : null,
+        vodCategories: unticked.vod.length ? { mode: 'exclude', ids: unticked.vod.slice() } : null,
+        seriesCategories: unticked.series.length ? { mode: 'exclude', ids: unticked.series.slice() } : null,
+      };
+      save(form, payload, () => { /* the TV took it */ }, () => {
+        clearLoadedCategories();
+        form.reset();
+      });
+      return;
+    }
+    const payload: Extract<SetupActionPayload, { type: 'xtream' }> = {
+      type: 'xtream', serverUrl, username, password,
+    };
+    if (unticked.live.length) payload.liveCategories = { mode: 'exclude', ids: unticked.live.slice() };
+    if (unticked.vod.length) payload.vodCategories = { mode: 'exclude', ids: unticked.vod.slice() };
+    if (unticked.series.length) payload.seriesCategories = { mode: 'exclude', ids: unticked.series.slice() };
+    save(form, payload, () => { /* the TV took it */ }, () => {
+      clearLoadedCategories();
+      form.reset();
+    });
+    return;
+  }
+  const payload: Record<string, string> = { type: 'xtream' };
+  form.querySelectorAll<Field>('[name]').forEach((input) => {
+    payload[input.name] = input.value;
+  });
+  save(form, payload as unknown as SetupActionPayload, () => { /* the TV took it */ }, () => form.reset());
+}
+
+function settingsLabel(key: MessageKey): HTMLSpanElement {
+  const span = document.createElement('span');
+  span.textContent = tr(key);
+  return span;
+}
+
+function addOption(select: HTMLSelectElement, value: string, text: string): void {
+  const option = document.createElement('option');
+  option.value = value;
+  option.textContent = text;
+  select.appendChild(option);
+}
+
+function fillSelect(select: HTMLSelectElement, options: Array<{ value: string; text: string }>, value: string): void {
+  let found = false;
+  for (const option of options) {
+    addOption(select, option.value, option.text);
+    if (option.value === value) found = true;
+  }
+  if (!found && value) addOption(select, value, value);
+  select.value = value;
+}
+
+function valueOptions(values: string[]): Array<{ value: string; text: string }> {
+  return values.map(value => ({ value, text: value }));
+}
+
+function settingsSelect(
+  name: string, labelKey: MessageKey, options: Array<{ value: string; text: string }>, value: string,
+): HTMLLabelElement {
+  const label = document.createElement('label');
+  label.className = 'config-field';
+  label.appendChild(settingsLabel(labelKey));
+  const select = document.createElement('select');
+  select.className = 'config-input';
+  select.name = name;
+  fillSelect(select, options, value);
+  label.appendChild(select);
+  return label;
+}
+
+function settingsCheckbox(name: string, labelKey: MessageKey, checked: boolean): HTMLLabelElement {
+  const label = document.createElement('label');
+  label.className = 'config-field';
+  label.appendChild(settingsLabel(labelKey));
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.className = 'config-checkbox';
+  input.name = name;
+  input.checked = checked;
+  label.appendChild(input);
+  return label;
+}
+
+function settingsNumber(name: string, labelKey: MessageKey, value: number): HTMLLabelElement {
+  const label = document.createElement('label');
+  label.className = 'config-field';
+  label.appendChild(settingsLabel(labelKey));
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.className = 'config-input';
+  input.name = name;
+  input.value = String(value);
+  label.appendChild(input);
+  return label;
+}
+
+function seedSelectControl(
+  datasetName: 'seed' | 'field', datasetValue: string, labelKey: MessageKey,
+  options: Array<{ value: string; text: string }>, value: string,
+): HTMLLabelElement {
+  const label = document.createElement('label');
+  label.className = 'config-field';
+  label.appendChild(settingsLabel(labelKey));
+  const select = document.createElement('select');
+  select.className = 'config-input';
+  select.dataset[datasetName] = datasetValue;
+  fillSelect(select, options, value);
+  label.appendChild(select);
+  return label;
+}
+
+function seedColorControl(seed: string, labelKey: MessageKey, value: string): HTMLLabelElement {
+  const label = document.createElement('label');
+  label.className = 'config-field';
+  label.appendChild(settingsLabel(labelKey));
+  const input = document.createElement('input');
+  input.type = 'color';
+  input.className = 'config-input';
+  input.dataset.seed = seed;
+  input.value = value;
+  label.appendChild(input);
+  return label;
+}
+
+function seedCheckboxControl(seed: string, labelKey: MessageKey, checked: boolean): HTMLLabelElement {
+  const label = document.createElement('label');
+  label.className = 'config-field';
+  label.appendChild(settingsLabel(labelKey));
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.className = 'config-checkbox';
+  input.dataset.seed = seed;
+  input.checked = checked;
+  label.appendChild(input);
+  return label;
+}
+
+function customTextControl(fieldName: string, labelKey: MessageKey, value: string): HTMLLabelElement {
+  const label = document.createElement('label');
+  label.className = 'config-field';
+  label.appendChild(settingsLabel(labelKey));
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'config-input';
+  input.dataset.field = fieldName;
+  input.value = value;
+  label.appendChild(input);
+  return label;
+}
+
+function customEditorValue(editor: HTMLElement, seed: string): string {
+  const element = editor.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-seed="${seed}"]`);
+  return element ? element.value : '';
+}
+
+function customEditorChecked(editor: HTMLElement, seed: string): boolean {
+  const element = editor.querySelector<HTMLInputElement>(`[data-seed="${seed}"]`);
+  return !!element && element.checked;
+}
+
+function collectCustomThemes(): SetupCustomTheme[] {
+  const themes: SetupCustomTheme[] = [];
+  appSettingsControls.querySelectorAll<HTMLElement>('[data-custom-index]').forEach((editor) => {
+    const nameEl = editor.querySelector<HTMLInputElement>('[data-field="name"]');
+    const baseEl = editor.querySelector<HTMLSelectElement>('[data-field="base"]');
+    const seeds: SetupCustomThemeSeeds = {
+      mode: customEditorValue(editor, 'mode'),
+      accent: customEditorValue(editor, 'accent'),
+      background: customEditorValue(editor, 'background'),
+      elevation: parseInt(customEditorValue(editor, 'elevation'), 10) || 0,
+      highContrast: customEditorChecked(editor, 'highContrast'),
+      focus: customEditorValue(editor, 'focus'),
+      glow: parseInt(customEditorValue(editor, 'glow'), 10) || 0,
+      radius: parseInt(customEditorValue(editor, 'radius'), 10) || 0,
+      font: customEditorValue(editor, 'font'),
+      weight: customEditorValue(editor, 'weight'),
+      overlayOpacity: parseInt(customEditorValue(editor, 'overlayOpacity'), 10) || 0,
+      overlayBlur: customEditorChecked(editor, 'overlayBlur'),
+      past: customEditorValue(editor, 'past'),
+      live: customEditorValue(editor, 'live'),
+      future: customEditorValue(editor, 'future'),
+    };
+    themes.push({
+      id: editor.dataset.customId || '',
+      name: nameEl ? nameEl.value : '',
+      base: baseEl ? baseEl.value : '',
+      seeds,
+    });
+  });
+  return themes;
+}
+
+function renderCustomThemeSection(
+  container: HTMLElement, themes: SetupCustomTheme[], builtin: Array<{ id: string; name: string }>,
+): void {
+  clear(container);
+  themes.forEach((theme, index) => {
+    const editor = document.createElement('div');
+    editor.className = 'custom-theme-editor';
+    editor.dataset.customIndex = String(index);
+    editor.dataset.customId = theme.id;
+    editor.appendChild(customTextControl('name', 'themeName', theme.name));
+    editor.appendChild(seedSelectControl(
+      'field', 'base', 'baseTheme', builtin.map(item => ({ value: item.id, text: item.name })), theme.base));
+    editor.appendChild(seedSelectControl('seed', 'mode', 'mode', valueOptions(['dark', 'light']), theme.seeds.mode));
+    editor.appendChild(seedColorControl('accent', 'accentColor', theme.seeds.accent));
+    editor.appendChild(seedColorControl('background', 'backgroundColor', theme.seeds.background));
+    editor.appendChild(seedSelectControl('seed', 'elevation', 'elevation', valueOptions(['0', '1', '2']), String(theme.seeds.elevation)));
+    editor.appendChild(seedCheckboxControl('highContrast', 'contrast', theme.seeds.highContrast));
+    editor.appendChild(seedSelectControl('seed', 'focus', 'focusColor', valueOptions(['accent', 'contrast']), theme.seeds.focus));
+    editor.appendChild(seedSelectControl('seed', 'glow', 'glow', valueOptions(['0', '1', '2']), String(theme.seeds.glow)));
+    editor.appendChild(seedSelectControl('seed', 'radius', 'cornerRadius', valueOptions(['0', '4', '8', '12', '16']), String(theme.seeds.radius)));
+    editor.appendChild(seedSelectControl('seed', 'font', 'font', valueOptions(['default', 'lg-condensed', 'museo-sans', 'miso', 'serif']), theme.seeds.font));
+    editor.appendChild(seedSelectControl('seed', 'weight', 'weight', valueOptions(['light', 'regular']), theme.seeds.weight));
+    editor.appendChild(seedSelectControl('seed', 'overlayOpacity', 'overlayOpacity', valueOptions(['60', '75', '90', '100']), String(theme.seeds.overlayOpacity)));
+    editor.appendChild(seedCheckboxControl('overlayBlur', 'overlayBlur', theme.seeds.overlayBlur));
+    editor.appendChild(seedColorControl('past', 'pastPrograms', theme.seeds.past));
+    editor.appendChild(seedColorControl('live', 'livePrograms', theme.seeds.live));
+    editor.appendChild(seedColorControl('future', 'futurePrograms', theme.seeds.future));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'configured-remove';
+    remove.textContent = tr('removeTheme');
+    remove.addEventListener('click', () => {
+      const current = collectCustomThemes();
+      current.splice(index, 1);
+      appSettingsForm.dataset.dirty = 'true';
+      appSettingsForm.dataset.customDirty = 'true';
+      renderCustomThemeSection(container, current, builtin);
+    });
+    editor.appendChild(remove);
+    container.appendChild(editor);
+  });
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'config-load';
+  add.textContent = tr('addTheme');
+  add.disabled = themes.length >= 3;
+  add.addEventListener('click', () => {
+    const current = collectCustomThemes();
+    if (current.length >= 3) return;
+    const settings = lastState && lastState.settings;
+    const themeField = appSettingsForm.querySelector<HTMLSelectElement>('[name="theme"]');
+    const currentTheme = themeField ? themeField.value : settings ? settings.theme : '';
+    let isBuiltin = false;
+    for (const item of builtin) if (item.id === currentTheme) isBuiltin = true;
+    const seeds: SetupCustomThemeSeeds = current.length
+      ? Object.assign({}, current[0].seeds)
+      : {
+          mode: 'dark', accent: '#ffffff', background: '#000000', elevation: 1, highContrast: false,
+          focus: 'accent', glow: 1, radius: 8, font: 'default', weight: 'regular',
+          overlayOpacity: 90, overlayBlur: true, past: '#666666', live: '#ffffff', future: '#888888',
+        };
+    current.push({
+      id: `custom-${Date.now().toString(36)}`,
+      name: tr('defaultThemeName', { number: current.length + 1 }),
+      base: isBuiltin ? currentTheme : 'midnight',
+      seeds,
+    });
+    appSettingsForm.dataset.dirty = 'true';
+    appSettingsForm.dataset.customDirty = 'true';
+    renderCustomThemeSection(container, current, builtin);
+  });
+  container.appendChild(add);
+}
+
+function collectEpgOffsets(): Record<string, number> {
+  const offsets: Record<string, number> = {};
+  appSettingsControls.querySelectorAll<HTMLInputElement>('[data-offset-url]').forEach((input) => {
+    const url = input.dataset.offsetUrl || '';
+    const value = parseInt(input.value, 10);
+    if (url) offsets[url] = isNaN(value) ? 0 : value;
+  });
+  return offsets;
+}
+
+function currentAppSettings(): AppSettingsState | undefined {
+  const settings = lastState && lastState.settings;
+  if (!settings) return undefined;
+  if (!appSettingsControls.childElementCount) return settings;
+  const merged = {} as AppSettingsState;
+  const mergedRecord = merged as unknown as Record<string, unknown>;
+  const settingsRecord = settings as unknown as Record<string, unknown>;
+  for (const key of Object.keys(settings)) mergedRecord[key] = settingsRecord[key];
+  const selectNames = [
+    'theme', 'locale', 'overlayStyle', 'textSize', 'animationMode', 'guideLayout',
+    'tzMode', 'channelCycleMode', 'videoQuality', 'headerPlayback',
+  ];
+  for (const name of selectNames) {
+    const element = appSettingsForm.querySelector<HTMLSelectElement>(`[name="${name}"]`);
+    if (element) mergedRecord[name] = element.value;
+  }
+  const checkboxNames = ['autoPlay', 'livePreview', 'aiEnabled', 'aiSearchExpansion', 'aiProgramGenres'];
+  for (const name of checkboxNames) {
+    const element = appSettingsForm.querySelector<HTMLInputElement>(`[name="${name}"]`);
+    if (element) mergedRecord[name] = element.checked;
+  }
+  const numberNames = [
+    'liveReconnectAttempts', 'numberEntryOsdTimeoutMs', 'playerOsdTimeoutMs', 'playlistRefreshHours',
+    'epgRefreshHours', 'xtreamCatalogRefreshHours', 'aiDailyRequestCap', 'aiDailyTokenCap', 'aiContextTokens',
+  ];
+  for (const name of numberNames) {
+    const element = appSettingsForm.querySelector<HTMLInputElement>(`[name="${name}"]`);
+    if (element) mergedRecord[name] = parseInt(element.value, 10);
+  }
+  if (appSettingsControls.querySelector('[data-custom-index]')) merged.customThemes = collectCustomThemes();
+  if (appSettingsControls.querySelector('[data-offset-url]')) merged.epgOffsets = collectEpgOffsets();
+  return merged;
+}
+
+function renderAppSettings(settings: AppSettingsState | undefined): void {
+  if (!settings) return;
+  if (appSettingsForm.dataset.dirty) return;
+  clear(appSettingsControls);
+  const customThemes = settings.customThemes || [];
+  const builtin = settings.themes || [];
+  const themeOptions = builtin.map(item => ({ value: item.id, text: item.name }))
+    .concat(customThemes.map(item => ({ value: item.id, text: item.name })));
+  appSettingsControls.appendChild(settingsSelect('theme', 'theme', themeOptions, settings.theme));
+  const localeOptions = [{ value: 'system', text: tr('system') }];
+  (Object.keys(LOCALE_CODES) as Locale[]).forEach((code) => {
+    localeOptions.push({ value: code, text: localeName(code) });
+  });
+  appSettingsControls.appendChild(settingsSelect('locale', 'language', localeOptions, settings.locale));
+  appSettingsControls.appendChild(settingsSelect('overlayStyle', 'overlayStyle', valueOptions(['dark', 'frosted']), settings.overlayStyle));
+  appSettingsControls.appendChild(settingsSelect('textSize', 'textSize', valueOptions(['80', '90', '100', '110', '120', '130', '140', '150']), settings.textSize));
+  appSettingsControls.appendChild(settingsSelect('animationMode', 'animationMode', valueOptions(['essential', 'reduced', 'full']), settings.animationMode));
+  appSettingsControls.appendChild(settingsSelect('guideLayout', 'guideLayout', valueOptions(['schedule', 'timeline']), settings.guideLayout));
+  appSettingsControls.appendChild(settingsSelect('tzMode', 'timeZone', valueOptions(['device', 'feed']), settings.tzMode));
+  appSettingsControls.appendChild(settingsSelect('channelCycleMode', 'channelCycleMode', valueOptions(['global', 'active']), settings.channelCycleMode));
+  appSettingsControls.appendChild(settingsSelect('videoQuality', 'videoQuality', valueOptions(['auto', 'highest', 'max2160', 'max1080', 'max720', 'lowest']), settings.videoQuality));
+  appSettingsControls.appendChild(settingsSelect('headerPlayback', 'headerPlayback', valueOptions(['off', 'luna', 'proxy']), settings.headerPlayback));
+  appSettingsControls.appendChild(settingsCheckbox('autoPlay', 'autoPlay', settings.autoPlay));
+  appSettingsControls.appendChild(settingsCheckbox('livePreview', 'livePreview', settings.livePreview));
+  appSettingsControls.appendChild(settingsCheckbox('aiEnabled', 'aiEnabled', settings.aiEnabled));
+  appSettingsControls.appendChild(settingsCheckbox('aiSearchExpansion', 'aiSearchExpansion', settings.aiSearchExpansion));
+  appSettingsControls.appendChild(settingsCheckbox('aiProgramGenres', 'aiProgramGenres', settings.aiProgramGenres));
+  appSettingsControls.appendChild(settingsNumber('liveReconnectAttempts', 'liveReconnectAttempts', settings.liveReconnectAttempts));
+  appSettingsControls.appendChild(settingsNumber('numberEntryOsdTimeoutMs', 'numberEntryOsdTimeoutMs', settings.numberEntryOsdTimeoutMs));
+  appSettingsControls.appendChild(settingsNumber('playerOsdTimeoutMs', 'playerOsdTimeoutMs', settings.playerOsdTimeoutMs));
+  appSettingsControls.appendChild(settingsNumber('playlistRefreshHours', 'playlistRefreshHours', settings.playlistRefreshHours));
+  appSettingsControls.appendChild(settingsNumber('epgRefreshHours', 'epgRefreshHours', settings.epgRefreshHours));
+  appSettingsControls.appendChild(settingsNumber('xtreamCatalogRefreshHours', 'xtreamCatalogRefreshHours', settings.xtreamCatalogRefreshHours));
+  appSettingsControls.appendChild(settingsNumber('aiDailyRequestCap', 'aiDailyRequestCap', settings.aiDailyRequestCap));
+  appSettingsControls.appendChild(settingsNumber('aiDailyTokenCap', 'aiDailyTokenCap', settings.aiDailyTokenCap));
+  appSettingsControls.appendChild(settingsNumber('aiContextTokens', 'aiContextTokens', settings.aiContextTokens));
+  const customHeading = document.createElement('div');
+  customHeading.className = 'app-settings-heading';
+  customHeading.textContent = tr('customThemes');
+  appSettingsControls.appendChild(customHeading);
+  const customContainer = document.createElement('div');
+  appSettingsControls.appendChild(customContainer);
+  renderCustomThemeSection(customContainer, customThemes, builtin);
+  const offsets = settings.epgOffsets || {};
+  const offsetUrls = Object.keys(offsets);
+  if (offsetUrls.length) {
+    const heading = document.createElement('div');
+    heading.className = 'app-settings-heading';
+    heading.textContent = tr('epgOffsetMinutes');
+    appSettingsControls.appendChild(heading);
+    for (const url of offsetUrls) {
+      const row = document.createElement('div');
+      row.className = 'epg-offset-row';
+      const urlEl = document.createElement('div');
+      urlEl.className = 'epg-offset-url';
+      urlEl.textContent = url;
+      row.appendChild(urlEl);
+      const label = document.createElement('label');
+      label.className = 'config-field';
+      label.appendChild(settingsLabel('epgOffsetMinutes'));
+      const input = document.createElement('input');
+      input.className = 'config-input';
+      input.type = 'number';
+      input.dataset.offsetUrl = url;
+      input.value = String(offsets[url]);
+      label.appendChild(input);
+      row.appendChild(label);
+      appSettingsControls.appendChild(row);
+    }
+  }
+}
+
+function markAppSettingsDirty(event: Event): void {
+  appSettingsForm.dataset.dirty = 'true';
+  const target = event.target as HTMLElement;
+  if (!target.dataset) return;
+  if (target.dataset.seed !== undefined || target.dataset.field !== undefined) {
+    appSettingsForm.dataset.customDirty = 'true';
+  } else if (target.closest && target.closest('[data-custom-index]')) {
+    appSettingsForm.dataset.customDirty = 'true';
+  }
+  if (target.dataset.offsetUrl !== undefined) appSettingsForm.dataset.offsetDirty = 'true';
+}
+appSettingsForm.addEventListener('input', markAppSettingsDirty);
+appSettingsForm.addEventListener('change', markAppSettingsDirty);
+
+function submitAppSettingsSetup(form: HTMLFormElement): void {
+  if (!form.reportValidity()) return;
+  const settings = lastState && lastState.settings;
+  if (!settings) return;
+  const patch: Partial<AppSettingsState> = {};
+  const patchRecord = patch as unknown as Record<string, unknown>;
+  const settingsRecord = settings as unknown as Record<string, unknown>;
+  const selectNames = [
+    'theme', 'locale', 'overlayStyle', 'textSize', 'animationMode', 'guideLayout',
+    'tzMode', 'channelCycleMode', 'videoQuality', 'headerPlayback',
+  ];
+  for (const name of selectNames) {
+    const element = form.querySelector<HTMLSelectElement>(`[name="${name}"]`);
+    if (element && element.value !== settingsRecord[name]) patchRecord[name] = element.value;
+  }
+  const checkboxNames = ['autoPlay', 'livePreview', 'aiEnabled', 'aiSearchExpansion', 'aiProgramGenres'];
+  for (const name of checkboxNames) {
+    const element = form.querySelector<HTMLInputElement>(`[name="${name}"]`);
+    if (element && element.checked !== settingsRecord[name]) patchRecord[name] = element.checked;
+  }
+  const numberNames = [
+    'liveReconnectAttempts', 'numberEntryOsdTimeoutMs', 'playerOsdTimeoutMs', 'playlistRefreshHours',
+    'epgRefreshHours', 'xtreamCatalogRefreshHours', 'aiDailyRequestCap', 'aiDailyTokenCap', 'aiContextTokens',
+  ];
+  for (const name of numberNames) {
+    const element = form.querySelector<HTMLInputElement>(`[name="${name}"]`);
+    if (!element) continue;
+    const value = parseInt(element.value, 10);
+    if (!isNaN(value) && value !== settingsRecord[name]) patchRecord[name] = value;
+  }
+  const customThemes = collectCustomThemes();
+  if (form.dataset.customDirty || customThemes.length !== (settings.customThemes || []).length) {
+    if (JSON.stringify(customThemes) !== JSON.stringify(settings.customThemes || [])) {
+      patch.customThemes = customThemes;
+    }
+  }
+  if (form.dataset.offsetDirty) {
+    const offsets = collectEpgOffsets();
+    if (JSON.stringify(offsets) !== JSON.stringify(settings.epgOffsets || {})) patch.epgOffsets = offsets;
+  }
+  save(form, { type: 'app-settings', patch }, () => { /* the TV took it */ }, () => {
+    form.dataset.dirty = '';
+    form.dataset.customDirty = '';
+    form.dataset.offsetDirty = '';
+    if (lastState && lastState.settings) renderAppSettings(lastState.settings);
+  });
+}
+
 function submitSetup(form: HTMLFormElement): void {
   const action = form.getAttribute('data-action');
+  if (action === 'app-settings') {
+    submitAppSettingsSetup(form);
+    return;
+  }
+  if (action === 'xtream') {
+    submitXtreamSetup(form);
+    return;
+  }
   if (action === 'online-subtitles') {
     submitSubtitleSetup(form);
     return;
@@ -520,7 +1161,10 @@ function sourceSwitch(sourceId: string, enabled: boolean): HTMLButtonElement {
   return button;
 }
 
-function configuredItem(kind: string, title: string, detail: string, sourceId: string, enabled: boolean): HTMLDivElement {
+function configuredItem(
+  kind: string, title: string, detail: string, sourceId: string, enabled: boolean,
+  onCategories?: () => void,
+): HTMLDivElement {
   const row = document.createElement('div');
   row.className = `configured-item${enabled ? '' : ' source-off'}`;
   const badge = document.createElement('span');
@@ -540,6 +1184,14 @@ function configuredItem(kind: string, title: string, detail: string, sourceId: s
   row.appendChild(content);
   if (sourceId) {
     row.appendChild(sourceSwitch(sourceId, enabled));
+    if (onCategories) {
+      const categories = document.createElement('button');
+      categories.type = 'button';
+      categories.className = 'configured-categories';
+      categories.textContent = tr('categories');
+      categories.onclick = onCategories;
+      row.appendChild(categories);
+    }
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'configured-remove';
@@ -568,7 +1220,19 @@ function renderSources(state: Partial<SetupState>): void {
   }
   for (const item of state.xtreamAccounts || []) {
     configuredList.appendChild(configuredItem(
-      'XC', item.name, `${item.serverUrl} · ${item.username}`, item.id, item.enabled !== false));
+      'XC', item.name, `${item.serverUrl} · ${item.username}`, item.id, item.enabled !== false,
+      () => {
+        field(xtreamForm, 'serverUrl').value = item.serverUrl;
+        field(xtreamForm, 'username').value = item.username;
+        field(xtreamForm, 'password').value = '';
+        clearLoadedCategories();
+        const details = xtreamForm.closest('details');
+        if (details) (details as HTMLDetailsElement).open = true;
+        const status = query('.config-status', xtreamForm);
+        status.className = 'config-status';
+        setMessage(status, 'enterPasswordToLoadCategories');
+        field(xtreamForm, 'password').focus();
+      }));
     count += 1;
   }
   if (count === 0) {
@@ -610,6 +1274,7 @@ function renderSetupState(state: Partial<SetupState>): void {
   refresh();
   renderSubtitleState(state.onlineSubtitles || ({} as OnlineSubtitleState));
   renderAiState(state.ai || ({} as AiState));
+  renderAppSettings(state.settings);
 }
 
 // New text for what the TV last sent, leaving the forms alone: the state may
@@ -629,6 +1294,19 @@ function relabelSetup(): void {
   if (lastState) {
     renderSources(lastState);
     renderSubtitleStatus(lastState.onlineSubtitles || ({} as OnlineSubtitleState));
+    if (lastState.settings) {
+      const preserved = currentAppSettings();
+      const wasDirty = appSettingsForm.dataset.dirty;
+      const wasCustomDirty = appSettingsForm.dataset.customDirty || '';
+      const wasOffsetDirty = appSettingsForm.dataset.offsetDirty || '';
+      appSettingsForm.dataset.dirty = '';
+      appSettingsForm.dataset.customDirty = '';
+      appSettingsForm.dataset.offsetDirty = '';
+      if (preserved) renderAppSettings(preserved);
+      if (wasDirty) appSettingsForm.dataset.dirty = wasDirty;
+      if (wasCustomDirty) appSettingsForm.dataset.customDirty = wasCustomDirty;
+      if (wasOffsetDirty) appSettingsForm.dataset.offsetDirty = wasOffsetDirty;
+    }
   }
   if (setupToken()) refresh();
 }

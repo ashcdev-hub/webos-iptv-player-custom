@@ -42,7 +42,7 @@ describe('custom themes in the theme service', () => {
   it('falls back to the default theme for a custom id that no longer exists', () => {
     store([], 'custom-gone');
     applyTheme('custom-gone');
-    expect(document.documentElement.dataset.theme).toBe('midnight');
+    expect(document.documentElement.dataset.theme).toBe('black-white');
   });
 
   it('scopes the draft to the editor preview and clears it', () => {

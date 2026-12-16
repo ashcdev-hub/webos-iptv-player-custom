@@ -1,4 +1,4 @@
-import type { Action, ChannelCycleMode, EpgSource, GuideLayout, ManualEpgSource, NavDirection, PlaylistEntry, TzMode, XtreamLiveCategoryFilter, XtreamLiveCategorySnapshot } from '../types';
+import type { Action, ChannelCycleMode, EpgSource, GuideLayout, ManualEpgSource, NavDirection, PlaylistEntry, TzMode, XtreamCategoryFilter, XtreamLiveCategoryFilter, XtreamLiveCategorySnapshot } from '../types';
 import { $, $$, html, raw, withInstantScroll, type Safe } from '../utils/dom';
 import { morph } from '../utils/morph';
 import { SpatialNav, isFocusMove } from '../navigation/spatial-nav';
@@ -46,8 +46,8 @@ import {
   originOf,
 } from '../services/llm/config';
 import type { LlmCapabilities, LlmConfig } from '../services/llm/types';
-import { newLiveCategoryIds, normalizeLiveCategoryFilter } from '../utils/xtream-category-filter';
-import { LiveCategoryPicker } from './live-category-picker';
+import { newLiveCategoryIds, normalizeCategoryFilter, normalizeLiveCategoryFilter } from '../utils/xtream-category-filter';
+import { LiveCategoryPicker, type CategoryPickerKind } from './live-category-picker';
 import { normalizeXtreamBaseUrl, normalizeXtreamLiveOutputPreference, xtreamEpgUrl } from '../utils/xtream-url';
 import { genPlaylistId, isSourceEnabled, loadedSources } from '../utils/playlist';
 import { channelKey } from '../utils/channel';
@@ -55,7 +55,7 @@ import { formatEpgOffset } from '../utils/epg-offset';
 import { CONFIG } from '../config';
 import { THEMES, DEFAULT_THEME, OVERLAY_STYLES, TEXT_SIZES, DEFAULT_TEXT_SIZE, isValidTheme, type OverlayStyle, type TextSize } from '../config/themes';
 import { MAX_CUSTOM_THEMES, type CustomTheme } from '../config/custom-theme';
-import { previewTheme, applyTextSize, installCustomThemes } from '../services/theme-service';
+import { previewTheme, applyTextSize, applyTheme, applyOverlayStyle, installCustomThemes } from '../services/theme-service';
 import { themePreviewMock } from './theme-preview';
 import { ThemeEditor } from './theme-editor';
 import { showToast } from './toast';
@@ -435,6 +435,7 @@ export function liveCategoriesButtonContent(
   filter: XtreamLiveCategoryFilter | undefined,
   snapshot: XtreamLiveCategorySnapshot | null,
   catalogIds?: readonly string[],
+  titleKey: 'liveCategories.title' | 'vodCategories.title' | 'seriesCategories.title' = 'liveCategories.title',
 ): Safe {
   const ids = catalogIds ?? (snapshot ? Object.keys(snapshot.counts) : []);
   let value = '';
@@ -448,8 +449,8 @@ export function liveCategoriesButtonContent(
       total: ids.length,
     });
   }
-  const fresh = newLiveCategoryIds(filter, snapshot, snapshot ? Object.keys(snapshot.counts) : []).length;
-  return html`<span>${t('liveCategories.title')}</span>${value
+  const fresh = newLiveCategoryIds(filter, snapshot, ids).length;
+  return html`<span>${t(titleKey)}</span>${value
     ? html`<span class="xtream-live-categories-value">${value}</span>` : ''}${fresh
     ? html`<em class="xtream-live-categories-new">${tp('liveCategories.newBadge', fresh)}</em>` : ''}`;
 }
@@ -460,6 +461,8 @@ function xtreamCard(pl: Partial<PlaylistEntry>) {
   const liveOutput = normalizeXtreamLiveOutputPreference(pl.xtream?.liveOutput);
   const enabled = pl.enabled !== false;
   const key = `xtream:${pl.id || ''}`;
+  const vodSnapshot = pl.id ? StorageService.getLiveCategorySnapshot(`${pl.id}|vod`) : null;
+  const seriesSnapshot = pl.id ? StorageService.getLiveCategorySnapshot(`${pl.id}|series`) : null;
   return html`
     <div class="xtream-card ${enabled ? '' : 'source-disabled'}"
          data-key="${key}" data-id="${pl.id || ''}" data-source-entry>
@@ -501,6 +504,20 @@ function xtreamCard(pl: Partial<PlaylistEntry>) {
                 data-key="${key}:categories">${liveCategoriesButtonContent(
           normalizeLiveCategoryFilter(pl.xtream?.liveCategories),
           pl.id ? StorageService.getLiveCategorySnapshot(pl.id) : null,
+        )}</button>
+        <button class="btn btn-secondary xtream-vod-categories" data-focusable
+                data-key="${key}:vodcategories">${liveCategoriesButtonContent(
+          normalizeCategoryFilter(pl.xtream?.vodCategories),
+          vodSnapshot,
+          vodSnapshot?.knownIds,
+          'vodCategories.title',
+        )}</button>
+        <button class="btn btn-secondary xtream-series-categories" data-focusable
+                data-key="${key}:seriescategories">${liveCategoriesButtonContent(
+          normalizeCategoryFilter(pl.xtream?.seriesCategories),
+          seriesSnapshot,
+          seriesSnapshot?.knownIds,
+          'seriesCategories.title',
         )}</button>
         <button class="btn btn-danger remove-xtream" data-focusable
                 data-key="${key}:remove">${t('common.remove')}</button>
@@ -635,6 +652,18 @@ export class Settings {
   // server and username it was chosen for.
   private pendingLiveCategories = new Map<string, {
     filter: XtreamLiveCategoryFilter | undefined;
+    account: string;
+    catalogIds: string[];
+    reviewed: XtreamLiveCategorySnapshot;
+  }>();
+  private pendingVodCategories = new Map<string, {
+    filter: XtreamCategoryFilter | undefined;
+    account: string;
+    catalogIds: string[];
+    reviewed: XtreamLiveCategorySnapshot;
+  }>();
+  private pendingSeriesCategories = new Map<string, {
+    filter: XtreamCategoryFilter | undefined;
     account: string;
     catalogIds: string[];
     reviewed: XtreamLiveCategorySnapshot;
@@ -879,6 +908,8 @@ export class Settings {
     this.aiTesting = false;
     this.aiRender++;
     this.pendingLiveCategories.clear();
+    this.pendingVodCategories.clear();
+    this.pendingSeriesCategories.clear();
     const allPlaylists = StorageService.getPlaylists();
     const playlists = allPlaylists.filter(pl => pl.source !== 'upload' && pl.source !== 'xtream');
     const accounts = allPlaylists.filter(pl => pl.source === 'xtream');
@@ -1781,7 +1812,11 @@ export class Settings {
     } else if (el.id === 'ai-test-connection') {
       void this.testAiConnection();
     } else if (el.classList.contains('xtream-live-categories')) {
-      this.openLiveCategories(el);
+      this.openCategories('live', el);
+    } else if (el.classList.contains('xtream-vod-categories')) {
+      this.openCategories('vod', el);
+    } else if (el.classList.contains('xtream-series-categories')) {
+      this.openCategories('series', el);
     } else if (el.classList.contains('source-toggle')) {
       if (el.dataset.enabled === 'true') {
         this.authorizeSourceRemoval(this.sourceId(el), () => this.toggleSource(el), true);
@@ -3107,6 +3142,14 @@ export class Settings {
       this.setAiTestEnabled(true);
       this.setAiStatus('', '');
     }
+    if (changed.display) {
+      installCustomThemes();
+      applyTheme(StorageService.getTheme());
+      applyOverlayStyle(StorageService.getOverlayStyle());
+      applyTextSize(StorageService.getTextSize());
+      applyAnimationMode(StorageService.getAnimationMode());
+      this.render();
+    }
   }
 
   // Turning genres on first says how much will be sent, counting in the
@@ -3383,15 +3426,56 @@ export class Settings {
       && `${normalizeXtreamBaseUrl(pl.url)}|${pl.xtream?.username ?? ''}` === key);
   }
 
-  /** The card's filter as it stands: a picker result for the same account,
-   *  else the saved one while the server and username are unchanged. */
-  private cardLiveCategories(id: string, key: string): XtreamLiveCategoryFilter | undefined {
-    const pending = this.pendingLiveCategories.get(id);
-    if (pending && pending.account === key) return pending.filter;
-    return normalizeLiveCategoryFilter(this.storedAccountMatches(id, key)?.xtream?.liveCategories);
+  private pendingCategories(kind: CategoryPickerKind) {
+    return kind === 'live' ? this.pendingLiveCategories
+      : kind === 'vod' ? this.pendingVodCategories
+        : this.pendingSeriesCategories;
   }
 
-  private openLiveCategories(btn: HTMLElement): void {
+  private categorySnapshotKey(kind: CategoryPickerKind, id: string): string {
+    return kind === 'live' ? id : `${id}|${kind}`;
+  }
+
+  private categoryButtonSelector(kind: CategoryPickerKind): string {
+    return kind === 'live' ? '.xtream-live-categories'
+      : kind === 'vod' ? '.xtream-vod-categories'
+        : '.xtream-series-categories';
+  }
+
+  /** The card's filter as it stands: a picker result for the same account,
+   *  else the saved one while the server and username are unchanged. */
+  private cardCategories(
+    kind: CategoryPickerKind,
+    id: string,
+    key: string,
+  ): XtreamCategoryFilter | undefined {
+    const pending = this.pendingCategories(kind).get(id);
+    if (pending && pending.account === key) return pending.filter;
+    const stored = this.storedAccountMatches(id, key)?.xtream;
+    if (!stored) return undefined;
+    return normalizeCategoryFilter(
+      kind === 'live' ? stored.liveCategories
+        : kind === 'vod' ? stored.vodCategories
+          : stored.seriesCategories,
+    );
+  }
+
+  private cardLiveCategories(id: string, key: string): XtreamLiveCategoryFilter | undefined {
+    return this.cardCategories('live', id, key);
+  }
+
+  /** Opens a kind's category picker for a saved card (the catalog sections'
+   *  Manage categories shortcut); false when the card is not on screen. */
+  openCatalogCategories(kind: 'vod' | 'series', accountId: string): boolean {
+    const btn = this.container.querySelector<HTMLElement>(
+      `#xtream-entries .xtream-card[data-id="${accountId}"] ${this.categoryButtonSelector(kind)}`,
+    );
+    if (!btn) return false;
+    this.openCategories(kind, btn);
+    return true;
+  }
+
+  private openCategories(kind: CategoryPickerKind, btn: HTMLElement): void {
     const card = btn.closest<HTMLElement>('.xtream-card');
     if (!card) return;
     const id = card.dataset.id || '';
@@ -3401,7 +3485,8 @@ export class Settings {
       return;
     }
     const stored = this.storedAccountMatches(id, account.key);
-    const snapshot = stored ? StorageService.getLiveCategorySnapshot(id) : null;
+    const snapshotKey = this.categorySnapshotKey(kind, id);
+    const snapshot = stored ? StorageService.getLiveCategorySnapshot(snapshotKey) : null;
     const name = card.querySelector<HTMLInputElement>('.xtream-name')!.value.trim()
       || account.url.replace(/^https?:\/\//i, '');
     const client = createXtreamClient({
@@ -3409,25 +3494,31 @@ export class Settings {
       username: account.username,
       password: account.password,
     });
+    const buttonSelector = this.categoryButtonSelector(kind);
     const restoreFocus = (): void => {
       const target = this.container.querySelector<HTMLElement>(
-        `#xtream-entries .xtream-card[data-id="${id}"] .xtream-live-categories`,
+        `#xtream-entries .xtream-card[data-id="${id}"] ${buttonSelector}`,
       );
       if (target) this.nav.focus(target);
     };
     this.liveCategoryPicker.open({
+      kind,
       accountId: id,
       accountName: name,
       accounts: this.liveCategoryAccounts(),
       onSwitch: nextId => {
         const next = this.container.querySelector<HTMLElement>(
-          `#xtream-entries .xtream-card[data-id="${nextId}"] .xtream-live-categories`,
+          `#xtream-entries .xtream-card[data-id="${nextId}"] ${buttonSelector}`,
         );
-        if (next) this.openLiveCategories(next);
+        if (next) this.openCategories(kind, next);
       },
-      filter: this.cardLiveCategories(id, account.key),
+      filter: this.cardCategories(kind, id, account.key),
       snapshot,
-      loadCategories: signal => client.getLiveCategories(signal),
+      loadCategories: signal => kind === 'live'
+        ? client.getLiveCategories(signal)
+        : kind === 'vod'
+          ? client.getVodCategories(signal)
+          : client.getSeriesCategories(signal),
       onDone: (filter, categories) => {
         const catalogIds = categories.map(category => category.id);
         const counts: Record<string, number> = {};
@@ -3439,16 +3530,27 @@ export class Settings {
           announcedIds: [],
           counts,
         };
-        this.pendingLiveCategories.set(id, { filter, account: account.key, catalogIds, reviewed });
+        this.pendingCategories(kind).set(id, { filter, account: account.key, catalogIds, reviewed });
         // A re-pointed or unsaved account gets its snapshot only once Save succeeds.
-        if (stored) StorageService.setLiveCategorySnapshot(id, reviewed);
-        log.info('Live categories chosen', 'event=xtream.category_filter.picked',
+        if (stored) StorageService.setLiveCategorySnapshot(snapshotKey, reviewed);
+        log.info(
+          kind === 'live' ? 'Live categories chosen' : 'Categories chosen',
+          'event=xtream.category_filter.picked',
+          `kind=${kind}`,
           `mode=${filter ? filter.mode : 'all'}`, `categories=${String(filter ? filter.ids.length : 0)}`,
-          `total=${String(catalogIds.length)}`);
-        const target = this.container.querySelector<HTMLElement>(
-          `#xtream-entries .xtream-card[data-id="${id}"] .xtream-live-categories`,
+          `total=${String(catalogIds.length)}`,
         );
-        if (target) morph(target, liveCategoriesButtonContent(filter, reviewed, catalogIds));
+        const target = this.container.querySelector<HTMLElement>(
+          `#xtream-entries .xtream-card[data-id="${id}"] ${buttonSelector}`,
+        );
+        if (target) {
+          morph(target, liveCategoriesButtonContent(
+            filter,
+            reviewed,
+            catalogIds,
+            kind === 'live' ? 'liveCategories.title' : kind === 'vod' ? 'vodCategories.title' : 'seriesCategories.title',
+          ));
+        }
         restoreFocus();
       },
       onCancel: restoreFocus,
@@ -3519,8 +3621,20 @@ export class Settings {
       const accountKey = `${base}|${username}`;
       const liveCategories = this.cardLiveCategories(id, accountKey);
       if (liveCategories) xtream.liveCategories = liveCategories;
+      const vodCategories = this.cardCategories('vod', id, accountKey);
+      if (vodCategories) xtream.vodCategories = vodCategories;
+      const seriesCategories = this.cardCategories('series', id, accountKey);
+      if (seriesCategories) xtream.seriesCategories = seriesCategories;
       const pendingReview = this.pendingLiveCategories.get(id);
       if (pendingReview && pendingReview.account === accountKey) reviewedSnapshots.push([id, pendingReview.reviewed]);
+      const pendingVodReview = this.pendingVodCategories.get(id);
+      if (pendingVodReview && pendingVodReview.account === accountKey) {
+        reviewedSnapshots.push([`${id}|vod`, pendingVodReview.reviewed]);
+      }
+      const pendingSeriesReview = this.pendingSeriesCategories.get(id);
+      if (pendingSeriesReview && pendingSeriesReview.account === accountKey) {
+        reviewedSnapshots.push([`${id}|series`, pendingSeriesReview.reviewed]);
+      }
       const entry: PlaylistEntry = {
         id,
         name: name || base.replace(/^https?:\/\//i, ''),
@@ -3719,6 +3833,8 @@ export class Settings {
         pl.xtream?.password,
         pl.xtream ? normalizeXtreamLiveOutputPreference(pl.xtream.liveOutput) : '',
         pl.xtream ? normalizeLiveCategoryFilter(pl.xtream.liveCategories) ?? null : null,
+        pl.xtream ? normalizeCategoryFilter(pl.xtream.vodCategories) ?? null : null,
+        pl.xtream ? normalizeCategoryFilter(pl.xtream.seriesCategories) ?? null : null,
       ]));
     const offsetSig = (offsets: Record<string, number>) =>
       JSON.stringify(Object.keys(offsets).sort().map(url => [url, offsets[url]]));

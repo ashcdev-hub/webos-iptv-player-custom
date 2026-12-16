@@ -7,7 +7,6 @@ import { isHovered } from '../navigation/focus-ring';
 import { InputMode } from '../navigation/input-mode';
 import { t } from '../i18n';
 import { createLogger } from '../utils/logger';
-import type { XtreamLiveCategory } from '../services/xtream-client';
 import { CHECK_ICON } from './icons';
 import { doneHint, keyHint, okHint } from './key-hints';
 import { sourceToggle } from './toggle-controls';
@@ -28,21 +27,29 @@ const LIST_PADDING = 4;
 const LIST_OVERSCAN = 8;
 const FALLBACK_LIST_HEIGHT = 600;
 
+export interface PickerCategory {
+  id: string;
+  name: string;
+}
+
+export type CategoryPickerKind = 'live' | 'vod' | 'series';
+
 type ListEntry =
   | { kind: 'head'; section: 'new' | 'all'; count: number }
-  | { kind: 'row'; category: XtreamLiveCategory; isNew: boolean };
+  | { kind: 'row'; category: PickerCategory; isNew: boolean };
 
 export interface LiveCategoryPickerOptions {
   accountId: string;
   accountName: string;
+  kind?: CategoryPickerKind;
   // Other accounts to switch to; the picker applies the current one first.
   accounts?: PlaylistEntry[];
   onSwitch?: (accountId: string) => void;
   filter: XtreamLiveCategoryFilter | undefined;
   snapshot: XtreamLiveCategorySnapshot | null;
-  loadCategories: (signal: AbortSignal) => Promise<XtreamLiveCategory[]>;
+  loadCategories: (signal: AbortSignal) => Promise<PickerCategory[]>;
   // `filter` is the edited value, or the original one when nothing changed.
-  onDone: (filter: XtreamLiveCategoryFilter | undefined, categories: XtreamLiveCategory[]) => void;
+  onDone: (filter: XtreamLiveCategoryFilter | undefined, categories: PickerCategory[]) => void;
   onCancel: () => void;
 }
 
@@ -90,7 +97,7 @@ export class LiveCategoryPicker {
   private menuScope: FocusScope | null = null;
   private switcher: AccountSwitcher | null = null;
   private options: LiveCategoryPickerOptions | null = null;
-  private categories: XtreamLiveCategory[] = [];
+  private categories: PickerCategory[] = [];
   private selected = new Set<string>();
   private newIds: string[] = [];
   private autoShowNew = false;
@@ -259,7 +266,7 @@ export class LiveCategoryPicker {
     this.controller = controller;
     this.state = 'loading';
     this.render();
-    let categories: XtreamLiveCategory[] = [];
+    let categories: PickerCategory[] = [];
     try {
       categories = await options.loadCategories(controller.signal);
     } catch {
@@ -268,7 +275,10 @@ export class LiveCategoryPicker {
     if (controller.signal.aborted || this.options !== options) return;
     this.controller = null;
     if (!categories.length) {
-      log.warn('Live categories unavailable', 'event=xtream.category_filter.picker_failed');
+      log.warn(
+        this.options.kind && this.options.kind !== 'live' ? 'Categories unavailable' : 'Live categories unavailable',
+        'event=xtream.category_filter.picker_failed',
+      );
       this.state = 'error';
       this.render();
       const retry = this.el?.querySelector<HTMLElement>('[data-live-categories-retry]');
@@ -404,7 +414,7 @@ export class LiveCategoryPicker {
     return entries;
   }
 
-  private row(category: XtreamLiveCategory, isNew: boolean, index: number, top: number): Safe {
+  private row(category: PickerCategory, isNew: boolean, index: number, top: number): Safe {
     const selected = this.selected.has(category.id);
     const count = this.options?.snapshot?.counts[category.id];
     return html`
@@ -541,7 +551,10 @@ export class LiveCategoryPicker {
     morph(el, html`
       <div class="live-category-view">
         <header class="live-category-header">
-          <div class="live-category-heading"><h2>${t('liveCategories.title')}</h2></div>
+          <div class="live-category-heading"><h2>${
+            options.kind === 'vod' ? t('vodCategories.title')
+              : options.kind === 'series' ? t('seriesCategories.title')
+                : t('liveCategories.title')}</h2></div>
           <div class="live-category-account" data-nav-container
                data-nav-leave-left="" data-nav-leave-right="" data-nav-leave-up="">
             <span class="live-category-account-name">${options.accountName}</span>

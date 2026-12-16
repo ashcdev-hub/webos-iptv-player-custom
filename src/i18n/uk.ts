@@ -146,6 +146,7 @@ export const UK_MESSAGES = {
   'epg.catchupUnavailable': 'Ця програма недоступна в ТВ-архіві.',
   'catalog.continueWatching': 'Продовжити перегляд',
   'catalog.sortBy': 'Сортувати за',
+  'catalog.manageCategories': 'Керувати категоріями',
   'catalog.sortDefault': 'За замовчуванням',
   'catalog.sortAdded': 'Дата додавання',
   'catalog.sortRating': 'Рейтинг',
@@ -784,6 +785,8 @@ export const UK_MESSAGES = {
   'duration.hoursMinutes': '{hours} год {minutes} хв',
   'duration.minutes': '{minutes} хв',
   'liveCategories.title': 'Категорії ефіру',
+  'vodCategories.title': 'Категорії фільмів',
+  'seriesCategories.title': 'Категорії серіалів',
   'liveCategories.all': 'Усі',
   'liveCategories.summary': '{count} з {total}',
   'liveCategories.newBadge': {

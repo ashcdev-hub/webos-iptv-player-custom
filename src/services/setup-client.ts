@@ -15,6 +15,18 @@ import type { OnlineSubtitleConfig } from './subtitle-search/types';
 import { capabilitySignature, completeServerUrl, keepContextFor, originOf } from './llm/config';
 import type { LlmConfig } from './llm/types';
 import { ROUTES, setupActionPath } from '../../shared/routes';
+import {
+  LIVE_RECONNECT_ATTEMPT_OPTIONS,
+  REFRESH_INTERVAL_HOUR_OPTIONS,
+  XTREAM_CATALOG_REFRESH_HOUR_OPTIONS,
+} from './storage-service';
+import { THEMES, isValidOverlayStyle, isValidTextSize, isValidTheme } from '../config/themes';
+import { normalizeCategoryFilter, normalizeLiveCategoryFilter } from '../utils/xtream-category-filter';
+import { isVideoQuality } from '../utils/video-quality';
+import { isAnimationMode } from './motion-service';
+import { SEARCH_EXPANSION_FEATURE } from './search-expansion';
+import { PROGRAM_GENRES_FEATURE } from './program-genre-ai';
+import { isSupportedLocale } from '../../shared/locales';
 
 const log = createLogger('Setup');
 const TIMEOUT = 4000;
@@ -25,6 +37,7 @@ export type { ServiceInfo, SetupAction, SetupState };
 export interface SettingsChanges {
   subtitles: boolean;
   ai: boolean;
+  display?: boolean;
 }
 
 class SetupClientImpl {
@@ -99,6 +112,12 @@ class SetupClientImpl {
           serverUrl: item.url,
           username: item.xtream!.username,
           ...(isSourceEnabled(item) ? {} : { enabled: false }),
+          ...(normalizeLiveCategoryFilter(item.xtream!.liveCategories)
+            ? { liveCategories: normalizeLiveCategoryFilter(item.xtream!.liveCategories) } : {}),
+          ...(normalizeCategoryFilter(item.xtream!.vodCategories)
+            ? { vodCategories: normalizeCategoryFilter(item.xtream!.vodCategories) } : {}),
+          ...(normalizeCategoryFilter(item.xtream!.seriesCategories)
+            ? { seriesCategories: normalizeCategoryFilter(item.xtream!.seriesCategories) } : {}),
         })),
       uploadedPlaylists: playlists
         .filter(item => item.source === 'upload')
@@ -127,6 +146,40 @@ class SetupClientImpl {
         model: llm.model,
         apiKeyConfigured: llm.apiKey.trim() !== '',
         extraHeadersConfigured: llm.extraHeaders.trim() !== '',
+      },
+      settings: {
+        locale: StorageService.getLocalePreference(),
+        theme: StorageService.getTheme(),
+        themes: THEMES.map(theme => ({ id: theme.id, name: theme.name })),
+        customThemes: StorageService.getCustomThemes().map(theme => ({
+          id: theme.id,
+          name: theme.name,
+          base: theme.base,
+          seeds: { ...theme.seeds },
+        })),
+        overlayStyle: StorageService.getOverlayStyle(),
+        textSize: StorageService.getTextSize(),
+        animationMode: StorageService.getAnimationMode(),
+        guideLayout: StorageService.getGuideLayout(),
+        tzMode: StorageService.getTzMode(),
+        epgOffsets: StorageService.getEpgOffsets(),
+        autoPlay: StorageService.getAutoPlay(),
+        livePreview: StorageService.getLivePreview(),
+        channelCycleMode: StorageService.getChannelCycleMode(),
+        videoQuality: StorageService.getVideoQuality(),
+        headerPlayback: StorageService.getHeaderPlayback(),
+        liveReconnectAttempts: StorageService.getLiveReconnectAttempts(),
+        numberEntryOsdTimeoutMs: StorageService.getNumberEntryOsdTimeoutMs(),
+        playerOsdTimeoutMs: StorageService.getPlayerOsdTimeoutMs(),
+        playlistRefreshHours: StorageService.getPlaylistRefreshIntervalHours(),
+        epgRefreshHours: StorageService.getEpgRefreshIntervalHours(),
+        xtreamCatalogRefreshHours: StorageService.getXtreamCatalogRefreshIntervalHours(),
+        aiEnabled: llm.enabled,
+        aiSearchExpansion: llm.features[SEARCH_EXPANSION_FEATURE] === true,
+        aiProgramGenres: llm.features[PROGRAM_GENRES_FEATURE] === true,
+        aiDailyRequestCap: llm.dailyRequestCap,
+        aiDailyTokenCap: llm.dailyTokenCap,
+        aiContextTokens: llm.contextTokens,
       },
     };
     try {
@@ -198,6 +251,9 @@ class SetupClientImpl {
     const epgActionIds: number[] = [];
     const subtitleActionIds: number[] = [];
     const llmActionIds: number[] = [];
+    const appSettingsActionIds: number[] = [];
+    let displayChanged = false;
+    let localeChanged = false;
 
     for (const action of actions) {
       if (!action || !Number.isSafeInteger(action.id)) continue;
@@ -228,6 +284,13 @@ class SetupClientImpl {
         const existing = playlists.findIndex(item =>
           item.source === 'xtream' && item.url === url &&
           item.xtream?.username === action.username);
+        const existingXtream = existing >= 0 ? playlists[existing].xtream : undefined;
+        const liveCategories = normalizeLiveCategoryFilter(action.liveCategories)
+          ?? normalizeLiveCategoryFilter(existingXtream?.liveCategories);
+        const vodCategories = normalizeCategoryFilter(action.vodCategories)
+          ?? normalizeCategoryFilter(existingXtream?.vodCategories);
+        const seriesCategories = normalizeCategoryFilter(action.seriesCategories)
+          ?? normalizeCategoryFilter(existingXtream?.seriesCategories);
         const entry: PlaylistEntry = {
           id: existing >= 0 ? playlists[existing].id : genPlaylistId(),
           name: existing >= 0 ? playlists[existing].name : url.replace(/^https?:\/\//i, ''),
@@ -239,17 +302,164 @@ class SetupClientImpl {
           xtream: {
             username: action.username,
             password: action.password,
-            liveOutput: normalizeXtreamLiveOutputPreference(
-              existing >= 0 ? playlists[existing].xtream?.liveOutput : undefined,
-            ),
-            ...(existing >= 0 && playlists[existing].xtream?.liveCategories
-              ? { liveCategories: playlists[existing].xtream!.liveCategories }
-              : {}),
+            liveOutput: normalizeXtreamLiveOutputPreference(existingXtream?.liveOutput),
+            ...(liveCategories ? { liveCategories } : {}),
+            ...(vodCategories ? { vodCategories } : {}),
+            ...(seriesCategories ? { seriesCategories } : {}),
           },
         };
         if (existing >= 0) playlists[existing] = entry;
         else playlists.push(entry);
         playlistActionIds.push(action.id);
+      } else if (action.type === 'set-xtream-categories' &&
+          typeof action.accountId === 'string') {
+        const existing = playlists.findIndex(item =>
+          item.source === 'xtream' && item.id === action.accountId && item.xtream);
+        if (existing >= 0) {
+          const xtream = { ...playlists[existing].xtream! };
+          const applyKind = (
+            field: 'liveCategories' | 'vodCategories' | 'seriesCategories',
+            value: typeof action.liveCategories,
+          ): void => {
+            if (value === undefined) return;
+            const normalized = normalizeCategoryFilter(value);
+            if (normalized) xtream[field] = normalized;
+            else delete xtream[field];
+          };
+          applyKind('liveCategories', action.liveCategories);
+          applyKind('vodCategories', action.vodCategories);
+          applyKind('seriesCategories', action.seriesCategories);
+          playlists[existing] = { ...playlists[existing], xtream };
+        }
+        playlistActionIds.push(action.id);
+      } else if (action.type === 'app-settings' &&
+          action.patch && typeof action.patch === 'object') {
+        const patch = action.patch;
+        let applied = false;
+        if (Array.isArray(patch.customThemes)) {
+          if (StorageService.setCustomThemes(
+            patch.customThemes as Parameters<typeof StorageService.setCustomThemes>[0],
+          )) applied = true;
+        }
+        if (typeof patch.theme === 'string' &&
+            (isValidTheme(patch.theme) ||
+              StorageService.getCustomThemes().some(theme => theme.id === patch.theme))) {
+          StorageService.setTheme(patch.theme);
+          applied = true;
+        }
+        if (typeof patch.locale === 'string' &&
+            (patch.locale === 'system' || isSupportedLocale(patch.locale))) {
+          if (patch.locale !== StorageService.getLocalePreference()) localeChanged = true;
+          StorageService.setLocalePreference(patch.locale as Parameters<typeof StorageService.setLocalePreference>[0]);
+          applied = true;
+        }
+        if (typeof patch.overlayStyle === 'string' && isValidOverlayStyle(patch.overlayStyle)) {
+          StorageService.setOverlayStyle(patch.overlayStyle);
+          applied = true;
+        }
+        if (typeof patch.textSize === 'string' && isValidTextSize(patch.textSize)) {
+          StorageService.setTextSize(patch.textSize);
+          applied = true;
+        }
+        if (typeof patch.animationMode === 'string' && isAnimationMode(patch.animationMode)) {
+          StorageService.setAnimationMode(patch.animationMode);
+          applied = true;
+        }
+        if (patch.guideLayout === 'schedule' || patch.guideLayout === 'timeline') {
+          StorageService.setGuideLayout(patch.guideLayout);
+          applied = true;
+        }
+        if (patch.tzMode === 'device' || patch.tzMode === 'feed') {
+          StorageService.setTzMode(patch.tzMode);
+          applied = true;
+        }
+        if (patch.channelCycleMode === 'global' || patch.channelCycleMode === 'active') {
+          StorageService.setChannelCycleMode(patch.channelCycleMode);
+          applied = true;
+        }
+        if (typeof patch.videoQuality === 'string' && isVideoQuality(patch.videoQuality)) {
+          StorageService.setVideoQuality(patch.videoQuality);
+          applied = true;
+        }
+        if (patch.headerPlayback === 'off' || patch.headerPlayback === 'luna' ||
+            patch.headerPlayback === 'proxy') {
+          StorageService.setHeaderPlayback(patch.headerPlayback);
+          applied = true;
+        }
+        if (typeof patch.autoPlay === 'boolean') {
+          StorageService.setAutoPlay(patch.autoPlay);
+          applied = true;
+        }
+        if (typeof patch.livePreview === 'boolean') {
+          StorageService.setLivePreview(patch.livePreview);
+          applied = true;
+        }
+        if (typeof patch.liveReconnectAttempts === 'number' &&
+            (LIVE_RECONNECT_ATTEMPT_OPTIONS as readonly number[]).includes(patch.liveReconnectAttempts)) {
+          StorageService.setLiveReconnectAttempts(patch.liveReconnectAttempts);
+          applied = true;
+        }
+        if (typeof patch.numberEntryOsdTimeoutMs === 'number' &&
+            patch.numberEntryOsdTimeoutMs >= 0 && patch.numberEntryOsdTimeoutMs <= 60000) {
+          StorageService.setNumberEntryOsdTimeoutMs(Math.floor(patch.numberEntryOsdTimeoutMs));
+          applied = true;
+        }
+        if (typeof patch.playerOsdTimeoutMs === 'number' &&
+            patch.playerOsdTimeoutMs >= 0 && patch.playerOsdTimeoutMs <= 60000) {
+          StorageService.setPlayerOsdTimeoutMs(Math.floor(patch.playerOsdTimeoutMs));
+          applied = true;
+        }
+        if (typeof patch.playlistRefreshHours === 'number' &&
+            (REFRESH_INTERVAL_HOUR_OPTIONS as readonly number[]).includes(patch.playlistRefreshHours)) {
+          StorageService.setPlaylistRefreshIntervalHours(patch.playlistRefreshHours);
+          applied = true;
+        }
+        if (typeof patch.epgRefreshHours === 'number' &&
+            (REFRESH_INTERVAL_HOUR_OPTIONS as readonly number[]).includes(patch.epgRefreshHours)) {
+          StorageService.setEpgRefreshIntervalHours(patch.epgRefreshHours);
+          applied = true;
+        }
+        if (typeof patch.xtreamCatalogRefreshHours === 'number' &&
+            (XTREAM_CATALOG_REFRESH_HOUR_OPTIONS as readonly number[]).includes(patch.xtreamCatalogRefreshHours)) {
+          StorageService.setXtreamCatalogRefreshIntervalHours(patch.xtreamCatalogRefreshHours);
+          applied = true;
+        }
+        if (patch.epgOffsets && typeof patch.epgOffsets === 'object' && !Array.isArray(patch.epgOffsets)) {
+          StorageService.setEpgOffsets(patch.epgOffsets);
+          applied = true;
+        }
+        let llmTouched = false;
+        if (typeof patch.aiEnabled === 'boolean') { llm.enabled = patch.aiEnabled; llmTouched = true; }
+        if (typeof patch.aiSearchExpansion === 'boolean') {
+          llm.features[SEARCH_EXPANSION_FEATURE] = patch.aiSearchExpansion;
+          llmTouched = true;
+        }
+        if (typeof patch.aiProgramGenres === 'boolean') {
+          llm.features[PROGRAM_GENRES_FEATURE] = patch.aiProgramGenres;
+          llmTouched = true;
+        }
+        if (typeof patch.aiDailyRequestCap === 'number' && patch.aiDailyRequestCap >= 0) {
+          llm.dailyRequestCap = Math.floor(patch.aiDailyRequestCap);
+          llmTouched = true;
+        }
+        if (typeof patch.aiDailyTokenCap === 'number' && patch.aiDailyTokenCap >= 0) {
+          llm.dailyTokenCap = Math.floor(patch.aiDailyTokenCap);
+          llmTouched = true;
+        }
+        if (typeof patch.aiContextTokens === 'number' && patch.aiContextTokens >= 0) {
+          llm.contextTokens = Math.floor(patch.aiContextTokens);
+          llmTouched = true;
+        }
+        if (llmTouched) {
+          if (llm.capabilities && llm.capabilities.signature !== capabilitySignature(llm)) {
+            llm.capabilities = null;
+          }
+          llmActionIds.push(action.id);
+        }
+        if (applied) displayChanged = true;
+        // Always acknowledge, even an empty patch: leaving it pending makes
+        // the phone page wait forever for a confirmation that never comes.
+        appSettingsActionIds.push(action.id);
       } else if (action.type === 'manual-epg-sources' &&
           Array.isArray(action.sources)) {
         manualEpgSources = action.sources.map(source => ({
@@ -360,19 +570,27 @@ class SetupClientImpl {
     if (!llmStored) log.error('AI setup action was not persisted');
     // At once, before the slower publish and acknowledgements, so an open
     // Settings form shows the new values before its Save could write old ones.
-    const changed = { subtitles: subtitlesChanged && subtitlesStored, ai: llmChanged && llmStored };
-    if (onSettingsChanged && (changed.subtitles || changed.ai)) onSettingsChanged(changed);
+    const changed = {
+      subtitles: subtitlesChanged && subtitlesStored,
+      ai: llmChanged && llmStored,
+      display: displayChanged,
+    };
+    if (onSettingsChanged && (changed.subtitles || changed.ai || changed.display)) {
+      onSettingsChanged(changed);
+    }
     const acknowledgedIds = [
       ...(playlistsStored ? playlistActionIds : []),
       ...(epgStored ? epgActionIds : []),
       ...(subtitlesStored ? subtitleActionIds : []),
       ...(llmStored ? llmActionIds : []),
+      ...appSettingsActionIds,
     ];
     if (acknowledgedIds.length > 0 && await this.publishState()) {
       for (const id of acknowledgedIds) await this.acknowledgeAction(id);
     }
     return (playlistsChanged && playlistsStored) ||
-      (epgChanged && epgStored);
+      (epgChanged && epgStored) ||
+      (localeChanged && appSettingsActionIds.length > 0);
   }
 }
 

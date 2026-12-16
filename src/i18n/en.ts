@@ -145,6 +145,7 @@ export const EN_MESSAGES = {
   'epg.catchupUnavailable': "This program isn't available for catch-up.",
   'catalog.continueWatching': 'Continue Watching',
   'catalog.sortBy': 'Sort by',
+  'catalog.manageCategories': 'Manage categories',
   'catalog.sortDefault': 'Default',
   'catalog.sortAdded': 'Date added',
   'catalog.sortRating': 'Rating',
@@ -756,6 +757,8 @@ export const EN_MESSAGES = {
   'duration.hoursMinutes': '{hours}h {minutes}m',
   'duration.minutes': '{minutes}m',
   'liveCategories.title': 'Live categories',
+  'vodCategories.title': 'Movies categories',
+  'seriesCategories.title': 'Series categories',
   'liveCategories.all': 'All',
   'liveCategories.summary': '{count} of {total}',
   'liveCategories.newBadge': {

@@ -328,6 +328,10 @@ class App {
     this.movies = new Movies(this.views.movies, {
       onRevealTabBar: () => this.leaveUp(),
       onBack: () => this.goLive(),
+      onManageCategories: (kind, accountId) => {
+        this.switchSection('settings');
+        this.settings.openCatalogCategories(kind, accountId);
+      },
       onPlayVod: (req) => {
         this.player.playVod({
           ...req,
@@ -341,6 +345,10 @@ class App {
     this.series = new Series(this.views.series, {
       onRevealTabBar: () => this.leaveUp(),
       onBack: () => this.goLive(),
+      onManageCategories: (kind, accountId) => {
+        this.switchSection('settings');
+        this.settings.openCatalogCategories(kind, accountId);
+      },
       onPlayVod: (req) => {
         this.player.playVod({
           ...req,

@@ -133,6 +133,50 @@ describe('xtream-catalog', () => {
     );
   });
 
+  it('drops excluded movie categories from the loaded list', async () => {
+    const filtered: PlaylistEntry = {
+      ...account,
+      xtream: { ...account.xtream!, vodCategories: { mode: 'exclude', ids: ['2'] } },
+    };
+    clientMock.getVodCategories.mockResolvedValue([
+      { id: '1', name: 'Cat A' },
+      { id: '2', name: 'Cat B' },
+    ]);
+    expect(await loadVodCategories(filtered)).toEqual([{ id: '1', name: 'Cat A' }]);
+  });
+
+  it('keeps only included series categories in the loaded list', async () => {
+    const filtered: PlaylistEntry = {
+      ...account,
+      xtream: { ...account.xtream!, seriesCategories: { mode: 'include', ids: ['2'] } },
+    };
+    clientMock.getSeriesCategories.mockResolvedValue([
+      { id: '1', name: 'Cat A' },
+      { id: '2', name: 'Cat B' },
+    ]);
+    expect(await loadSeriesCategories(filtered)).toEqual([{ id: '2', name: 'Cat B' }]);
+  });
+
+  it('never loads excluded categories item by item after a browse-first load', async () => {
+    const filtered: PlaylistEntry = {
+      ...account,
+      xtream: { ...account.xtream!, vodCategories: { mode: 'exclude', ids: ['2'] } },
+    };
+    clientMock.getVodCategories.mockResolvedValue([
+      { id: '1', name: 'Cat A' },
+      { id: '2', name: 'Cat B' },
+    ]);
+    clientMock.getVodStreams.mockImplementation(async (categoryId: string) =>
+      [{ accountId: 'x1', streamId: categoryId === '1' ? '10' : '20', categoryId }]);
+
+    // Browse first: the raw category list lands in the shared cache slot.
+    expect(await loadVodCategories(filtered)).toEqual([{ id: '1', name: 'Cat A' }]);
+    const all = await loadAllVodStreams(filtered);
+    expect(all.map(item => item.streamId)).toEqual(['10']);
+    expect(clientMock.getVodStreams).toHaveBeenCalledTimes(1);
+    expect(clientMock.getVodStreams).toHaveBeenCalledWith('1', expect.anything());
+  });
+
   it('evaluates freshness against the configured catalog interval', async () => {
     vi.mocked(StorageService.getXtreamCatalogRefreshIntervalMs)
       .mockReturnValue(12 * 60 * 60 * 1000);

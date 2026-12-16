@@ -6,6 +6,7 @@ export const ROUTES = {
   pairReset: '/pair/reset',
   setupState: '/setup-state',
   setupActions: '/setup-actions',
+  setupXtreamCategories: '/setup-xtream-categories',
   uploads: '/uploads',
   companionState: '/companion/state',
   companionCommand: '/companion/command',

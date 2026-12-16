@@ -40,7 +40,7 @@ describe('offline TV runner orchestration', () => {
 
   it('cold-starts only the named app and checks the configured endpoint again before install', async () => {
     let active = true;
-    const app = 'com.lennylxx.iptv';
+    const app = 'com.ash.iptvplayer';
     const profile = { name: 'dev', deviceinfo: { ip: '192.0.2.1', port: 99 } };
     const launch = [];
     const execute = vi.fn(async (exe, args, { env }) => {
@@ -120,7 +120,7 @@ describe('offline TV runner orchestration', () => {
 
   it.each([true, false])('after failed preflight restores prior running state (%s)', async wasRunning => {
     let active = wasRunning;
-    const app = 'com.lennylxx.iptv';
+    const app = 'com.ash.iptvplayer';
     const execute = async (exe, args) => {
       if (exe === 'ares-setup-device') return { stdout: '[{"name":"dev","deviceinfo":{"ip":"192.0.2.1"}}]' };
       if (args.at(-1) === '--running') return { stdout: active ? app : '' };

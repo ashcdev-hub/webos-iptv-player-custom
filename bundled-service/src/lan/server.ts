@@ -15,6 +15,7 @@ import {
   SetupActionStore,
 } from '../setup/actions';
 import { parseSetupState, SetupStateStore } from '../setup/state';
+import { fetchXtreamCategories, parseXtreamCategoriesRequest } from '../setup/xtream-categories';
 import type { ServiceInfo } from '../shared/setup';
 import { isValidUploadId, UploadStore } from '../upload/store';
 import { ROUTES } from '../shared/routes';
@@ -408,6 +409,19 @@ export function startServer(
         } catch (e) {
           sendJson(res, 400, { error: e instanceof Error ? e.message : String(e) });
         }
+      } else if (pathname === ROUTES.setupXtreamCategories && req.method === 'POST') {
+        if (query('token') !== credentials.token) {
+          sendJson(res, 403, { error: 'Invalid setup token' });
+          return;
+        }
+        let request;
+        try {
+          request = parseXtreamCategoriesRequest(JSON.parse(await readBody(req, 16 * 1024)));
+        } catch (e) {
+          sendJson(res, 400, { error: e instanceof Error ? e.message : String(e) });
+          return;
+        }
+        fetchXtreamCategories(request, (status, body) => sendJson(res, status, body));
       } else if (pathname === ROUTES.setupActions && req.method === 'GET') {
         if (!isLoopback(req)) {
           sendJson(res, 403, { error: 'Local access only' });

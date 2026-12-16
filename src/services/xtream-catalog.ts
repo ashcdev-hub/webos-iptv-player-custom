@@ -1,4 +1,4 @@
-import type { PlaylistEntry, VodCategory, VodItem, VodInfo, SeriesCategory, SeriesItem, SeriesInfo } from '../types';
+import type { PlaylistEntry, VodCategory, VodItem, VodInfo, SeriesCategory, SeriesItem, SeriesInfo, XtreamCategoryFilter } from '../types';
 import {
   createXtreamClient,
   isXtreamRequestCancelled,
@@ -22,6 +22,11 @@ import type { SearchCacheRecord } from '../workers/tasks';
 import { sameCatalogItems } from '../utils/catalog-items';
 import { CONFIG } from '../config';
 import { createLogger } from '../utils/logger';
+import {
+  createLiveCategoryMatcher,
+  filterCatalogCategories,
+  normalizeCategoryFilter,
+} from '../utils/xtream-category-filter';
 import { StorageService } from './storage-service';
 
 const log = createLogger('Catalog');
@@ -38,6 +43,18 @@ function clientFor(a: PlaylistEntry) {
     a.id,
   );
 }
+
+function vodCategoryFilter(account: PlaylistEntry) {
+  return normalizeCategoryFilter(account.xtream?.vodCategories);
+}
+
+function seriesCategoryFilter(account: PlaylistEntry) {
+  return normalizeCategoryFilter(account.xtream?.seriesCategories);
+}
+
+// Whole-catalog loads scope themselves by these filters at consumption, so
+// excluded categories are never fetched item by item. The categories cache
+// always holds the raw list; filtering happens on read.
 
 function fresh(timestamp: number): boolean {
   return Date.now() - timestamp < StorageService.getXtreamCatalogRefreshIntervalMs();
@@ -751,15 +768,16 @@ async function cachedItem<T>(
   return null;
 }
 
-export function loadVodCategories(
+export async function loadVodCategories(
   account: PlaylistEntry,
   signal?: AbortSignal,
 ): Promise<VodCategory[]> {
-  return cachedList(
+  const categories = await cachedList(
     `${account.id}|vod_categories`,
     signal,
     requestSignal => clientFor(account).getVodCategories(requestSignal),
   );
+  return filterCatalogCategories(vodCategoryFilter(account), categories);
 }
 
 export function loadVodStreams(
@@ -787,15 +805,16 @@ export function loadVodInfo(
   );
 }
 
-export function loadSeriesCategories(
+export async function loadSeriesCategories(
   account: PlaylistEntry,
   signal?: AbortSignal,
 ): Promise<SeriesCategory[]> {
-  return cachedList(
+  const categories = await cachedList(
     `${account.id}|series_categories`,
     signal,
     requestSignal => clientFor(account).getSeriesCategories(requestSignal),
   );
+  return filterCatalogCategories(seriesCategoryFilter(account), categories);
 }
 
 export function loadSeries(
@@ -947,11 +966,12 @@ async function fetchWholeCatalog<T extends { categoryId: string }>(
   itemId: (item: T) => string,
   previous?: PreviousList<T>,
   fetchAll?: WholeCatalogFetch<T>,
+  categoryFilter?: XtreamCategoryFilter,
 ): Promise<CatalogListResult<T>> {
   ensureActive(signal);
   if (fetchAll) {
     const whole = await fetchCatalogInOneRequest(
-      accountId, resource, signal, fetchAll, fetchCategories, previous,
+      accountId, resource, signal, fetchAll, fetchCategories, previous, categoryFilter,
     );
     if (whole) return whole;
   }
@@ -976,7 +996,7 @@ async function fetchWholeCatalog<T extends { categoryId: string }>(
   };
   try {
     return await fetchCatalogPartitions(
-      accountId, resource, context, fetchItems, fetchCategories, itemId, previous,
+      accountId, resource, context, fetchItems, fetchCategories, itemId, previous, categoryFilter,
     );
   } finally {
     clearTimeout(timer);
@@ -1007,6 +1027,7 @@ async function fetchCatalogInOneRequest<T extends { categoryId: string }>(
   fetchAll: WholeCatalogFetch<T>,
   fetchCategories: (signal?: AbortSignal) => Promise<Array<{ id: string }>>,
   previous?: PreviousList<T>,
+  categoryFilter?: XtreamCategoryFilter,
 ): Promise<CatalogListResult<T> | null> {
   const generation = catalogCacheGeneration();
   const fallbackKey = `${accountId}|${resource}_whole`;
@@ -1039,7 +1060,9 @@ async function fetchCatalogInOneRequest<T extends { categoryId: string }>(
     );
     ensureCatalogActive(generation, signal);
     if (!categories.ok && !categories.available) return null;
-    const categoryIds = Array.from(new Set(categories.data.map(category => category.id)));
+    const categoryIds = Array.from(new Set(
+      filterCatalogCategories(categoryFilter, categories.data).map(category => category.id),
+    ));
     const whole = await fetchAll(categoryIds, controller.signal, {
       keepUnknownCategories: !categories.ok,
     }).then(
@@ -1080,7 +1103,12 @@ async function fetchCatalogInOneRequest<T extends { categoryId: string }>(
       return null;
     }
     const list: WholeList<T> = whole.ok ? whole.list : { data: [], count: 0 };
-    const result = list.data ?? [];
+    const rawResult = list.data ?? [];
+    // A panel that answers unfiltered (or unknown categories kept) can still
+    // carry excluded titles; the filter owns what the catalog contains.
+    const result = categoryFilter
+      ? rawResult.filter(item => createLiveCategoryMatcher(categoryFilter)(item.categoryId ? [item.categoryId] : []))
+      : rawResult;
     let unchanged = list.unchanged;
     if (unchanged === undefined) {
       const old = previous ? await previous() : undefined;
@@ -1114,6 +1142,7 @@ async function fetchCatalogPartitions<T extends { categoryId: string }>(
   fetchCategories: (signal?: AbortSignal) => Promise<Array<{ id: string }>>,
   itemId: (item: T) => string,
   loadPrevious?: PreviousList<T>,
+  categoryFilter?: XtreamCategoryFilter,
 ): Promise<CatalogListResult<T>> {
   const { generation, signal } = context;
   const previous = loadPrevious ? await loadPrevious() : undefined;
@@ -1142,7 +1171,9 @@ async function fetchCatalogPartitions<T extends { categoryId: string }>(
   ]);
   ensureCatalogActive(generation, signal);
   if (!categories.ok && !categories.available) throw categories.error;
-  const categoryIds = Array.from(new Set(categories.data.map(category => category.id)));
+  const categoryIds = Array.from(new Set(
+    filterCatalogCategories(categoryFilter, categories.data).map(category => category.id),
+  ));
   const start = Math.max(0, categoryIds.indexOf(cursor?.data.nextCategory ?? ''));
   const partitions = new Map<string, CatalogPartition<T>>();
   let next = 0;
@@ -1253,6 +1284,7 @@ export function loadAllVodStreams(
         item => item.streamId,
         previousList(`${account.id}|vod_all`, cached),
         typeof Worker === 'undefined' ? undefined : client.getAllVodStreams,
+        vodCategoryFilter(account),
       );
     },
   );
@@ -1276,6 +1308,7 @@ export function loadAllSeries(
         item => item.seriesId,
         previousList(`${account.id}|series_all`, cached),
         typeof Worker === 'undefined' ? undefined : client.getAllSeries,
+        seriesCategoryFilter(account),
       );
     },
   );
@@ -1291,6 +1324,7 @@ function syncedRefetch<T extends { categoryId: string }>(
   fetchCategories: (signal?: AbortSignal) => Promise<Array<{ id: string }>>,
   listRefetch: RefetchList<T>,
   pageLoadGate?: PageLoadGate | null,
+  categoryFilter?: XtreamCategoryFilter,
 ): RefetchList<T> {
   const key = `${account.id}|${resource}`;
   return async (signal, cached) => {
@@ -1306,6 +1340,8 @@ function syncedRefetch<T extends { categoryId: string }>(
         ...(previous && complete === !options?.keepUnknownCategories ? { previous } : {}),
       }),
       fetchCategories,
+      undefined,
+      categoryFilter,
     );
     if (whole) return whole;
     if (pageLoadGate === null) throw new WholeCatalogUnavailable();
@@ -1353,7 +1389,8 @@ export function syncAllVodStreams(
       (requestSignal, cached) => fetchWholeCatalog(
         account.id, 'vod_all', requestSignal, client.getVodStreams, client.getVodCategories,
         item => item.streamId, previousList(`${account.id}|vod_all`, cached),
-      ), gate),
+        undefined, vodCategoryFilter(account),
+      ), gate, vodCategoryFilter(account)),
   );
 }
 
@@ -1373,6 +1410,7 @@ export function syncAllSeries(
       (requestSignal, cached) => fetchWholeCatalog(
         account.id, 'series_all', requestSignal, client.getSeries, client.getSeriesCategories,
         item => item.seriesId, previousList(`${account.id}|series_all`, cached),
-      ), gate),
+        undefined, seriesCategoryFilter(account),
+      ), gate, seriesCategoryFilter(account)),
   );
 }

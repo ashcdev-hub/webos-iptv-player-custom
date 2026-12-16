@@ -977,6 +977,264 @@ describe('phone page setup', () => {
     expect(posts[0]).not.toHaveProperty('apiKey');
     dom.window.close();
   });
+
+  it('loads Xtream categories and sends an exclude filter for an unticked movie category', async () => {
+    const posts: unknown[] = [];
+    const fetchMock = vi.fn((url: string, options?: { method?: string; body?: string }) => {
+      if (url.indexOf('/uploads?token=') === 0) return Promise.resolve(response([]));
+      if (url === '/setup-state?token=abc123') {
+        return Promise.resolve(response({
+          playlists: [], xtreamAccounts: [], manualEpgSources: [],
+        }));
+      }
+      if (url.indexOf('/setup-xtream-categories?token=abc123') === 0 && options?.method === 'POST') {
+        return Promise.resolve(response({
+          live: [{ id: 'l1', name: 'Live One' }, { id: 'l2', name: 'Live Two' }],
+          vod: [{ id: 'v1', name: 'Movie One' }, { id: 'v2', name: 'Movie Two' }],
+          series: [{ id: 's1', name: 'Series One' }],
+        }));
+      }
+      if (url === '/setup-actions?token=abc123' && options?.method === 'POST') {
+        posts.push(JSON.parse(String(options.body)));
+        return Promise.resolve(response({ id: 21, type: 'xtream' }, 201));
+      }
+      if (url === '/setup-actions/21?token=abc123') return Promise.resolve(response({ id: 21, pending: false }));
+      return Promise.resolve(response({ error: 'unexpected request' }, 500));
+    });
+    const dom = new JSDOM(PAGE_HTML, {
+      runScripts: 'dangerously',
+      url: 'http://host/?token=abc123',
+      beforeParse(window) {
+        Object.defineProperty(window.navigator, 'languages', { value: ['en'] });
+        window.fetch = fetchMock as unknown as typeof window.fetch;
+        window.HTMLFormElement.prototype.reportValidity = () => true;
+      },
+    });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const doc = dom.window.document;
+    const form = doc.querySelector<HTMLFormElement>('[data-action="xtream"]')!;
+    form.querySelector<HTMLInputElement>('[name="serverUrl"]')!.value = 'http://host';
+    form.querySelector<HTMLInputElement>('[name="username"]')!.value = 'u1';
+    form.querySelector<HTMLInputElement>('[name="password"]')!.value = 'p1';
+    doc.querySelector<HTMLButtonElement>('#xtream-load-categories')!.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    const container = doc.querySelector<HTMLElement>('#xtream-categories')!;
+    expect(container.hidden).toBe(false);
+    expect(Array.from(container.querySelectorAll('.xtream-category-title')).map(el => el.textContent))
+      .toEqual(['Live categories', 'Movie categories', 'Series categories']);
+    const categoryPost = fetchMock.mock.calls.find(call =>
+      String(call[0]).indexOf('/setup-xtream-categories') === 0);
+    expect(JSON.parse(String(categoryPost![1]?.body)))
+      .toEqual({ serverUrl: 'http://host', username: 'u1', password: 'p1' });
+
+    const vodSearch = container.querySelector<HTMLInputElement>('input[data-cat-search="vod"]')!;
+    vodSearch.value = 'Movie Two';
+    vodSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    const vodRows = container.querySelectorAll<HTMLElement>('input[data-cat-kind="vod"]');
+    expect((vodRows[0].closest('.xtream-category-row') as HTMLElement).hidden).toBe(true);
+    expect((vodRows[1].closest('.xtream-category-row') as HTMLElement).hidden).toBe(false);
+    vodSearch.value = '';
+    vodSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+
+    const unticked = container.querySelector<HTMLInputElement>('input[data-cat-kind="vod"][data-cat-id="v1"]')!;
+    unticked.checked = false;
+    unticked.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(posts).toEqual([{
+      type: 'xtream',
+      serverUrl: 'http://host',
+      username: 'u1',
+      password: 'p1',
+      vodCategories: { mode: 'exclude', ids: ['v1'] },
+    }]);
+    expect(container.hidden).toBe(true);
+    dom.window.close();
+  });
+
+  it('sends set-xtream-categories for a matching configured account', async () => {
+    const posts: unknown[] = [];
+    const fetchMock = vi.fn((url: string, options?: { method?: string; body?: string }) => {
+      if (url.indexOf('/uploads?token=') === 0) return Promise.resolve(response([]));
+      if (url === '/setup-state?token=abc123') {
+        return Promise.resolve(response({
+          playlists: [],
+          xtreamAccounts: [{
+            id: 'x1', name: 'host', serverUrl: 'http://host/', username: 'u1',
+            liveCategories: { mode: 'include', ids: ['l1'] },
+          }],
+          manualEpgSources: [],
+        }));
+      }
+      if (url.indexOf('/setup-xtream-categories?token=abc123') === 0 && options?.method === 'POST') {
+        return Promise.resolve(response({
+          live: [{ id: 'l1', name: 'Live One' }, { id: 'l2', name: 'Live Two' }],
+          vod: [{ id: 'v1', name: 'Movie One' }, { id: 'v2', name: 'Movie Two' }],
+          series: [{ id: 's1', name: 'Series One' }],
+        }));
+      }
+      if (url === '/setup-actions?token=abc123' && options?.method === 'POST') {
+        posts.push(JSON.parse(String(options.body)));
+        return Promise.resolve(response({ id: 23, type: 'set-xtream-categories' }, 201));
+      }
+      if (url === '/setup-actions/23?token=abc123') return Promise.resolve(response({ id: 23, pending: false }));
+      return Promise.resolve(response({ error: 'unexpected request' }, 500));
+    });
+    const dom = new JSDOM(PAGE_HTML, {
+      runScripts: 'dangerously',
+      url: 'http://host/?token=abc123',
+      beforeParse(window) {
+        Object.defineProperty(window.navigator, 'languages', { value: ['en'] });
+        window.fetch = fetchMock as unknown as typeof window.fetch;
+        window.HTMLFormElement.prototype.reportValidity = () => true;
+      },
+    });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const doc = dom.window.document;
+    const form = doc.querySelector<HTMLFormElement>('[data-action="xtream"]')!;
+    doc.querySelector<HTMLButtonElement>('.configured-categories')!.click();
+    expect(form.querySelector<HTMLInputElement>('[name="serverUrl"]')!.value).toBe('http://host/');
+    expect(form.querySelector<HTMLInputElement>('[name="username"]')!.value).toBe('u1');
+    expect(form.querySelector('.config-status')!.textContent)
+      .toBe('Enter the account password, then load categories.');
+    expect(doc.activeElement).toBe(form.querySelector('[name="password"]'));
+    form.querySelector<HTMLInputElement>('[name="password"]')!.value = 'p1';
+    doc.querySelector<HTMLButtonElement>('#xtream-load-categories')!.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    const container = doc.querySelector<HTMLElement>('#xtream-categories')!;
+    const liveOne = container.querySelector<HTMLInputElement>('input[data-cat-kind="live"][data-cat-id="l1"]')!;
+    const liveTwo = container.querySelector<HTMLInputElement>('input[data-cat-kind="live"][data-cat-id="l2"]')!;
+    expect(liveOne.checked).toBe(true);
+    expect(liveTwo.checked).toBe(false);
+    const unticked = container.querySelector<HTMLInputElement>('input[data-cat-kind="vod"][data-cat-id="v2"]')!;
+    unticked.checked = false;
+    unticked.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(posts).toEqual([{
+      type: 'set-xtream-categories',
+      accountId: 'x1',
+      liveCategories: { mode: 'exclude', ids: ['l2'] },
+      vodCategories: { mode: 'exclude', ids: ['v2'] },
+      seriesCategories: null,
+    }]);
+    dom.window.close();
+  });
+
+  it('renders app settings from state and submits a typed patch', async () => {
+    const posts: unknown[] = [];
+    const settings = {
+      locale: 'system',
+      theme: 'midnight',
+      themes: [
+        { id: 'midnight', name: 'Midnight' },
+        { id: 'daylight', name: 'Daylight' },
+      ],
+      customThemes: [{
+        id: 'custom-1',
+        name: 'Mine',
+        base: 'midnight',
+        seeds: {
+          mode: 'dark', accent: '#112233', background: '#000000', elevation: 1, highContrast: false,
+          focus: 'accent', glow: 1, radius: 8, font: 'default', weight: 'regular',
+          overlayOpacity: 90, overlayBlur: true, past: '#666666', live: '#ffffff', future: '#888888',
+        },
+      }],
+      overlayStyle: 'dark',
+      textSize: '100',
+      animationMode: 'reduced',
+      guideLayout: 'schedule',
+      tzMode: 'device',
+      epgOffsets: { 'http://host/epg.xml': 30 },
+      autoPlay: true,
+      livePreview: false,
+      channelCycleMode: 'global',
+      videoQuality: 'auto',
+      headerPlayback: 'off',
+      liveReconnectAttempts: 3,
+      numberEntryOsdTimeoutMs: 5000,
+      playerOsdTimeoutMs: 4000,
+      playlistRefreshHours: 24,
+      epgRefreshHours: 12,
+      xtreamCatalogRefreshHours: 48,
+      aiEnabled: true,
+      aiSearchExpansion: false,
+      aiProgramGenres: false,
+      aiDailyRequestCap: 100,
+      aiDailyTokenCap: 10000,
+      aiContextTokens: 8000,
+    };
+    const fetchMock = vi.fn((url: string, options?: { method?: string; body?: string }) => {
+      if (url.indexOf('/uploads?token=') === 0) return Promise.resolve(response([]));
+      if (url === '/setup-state?token=abc123') {
+        return Promise.resolve(response({
+          playlists: [], xtreamAccounts: [], manualEpgSources: [], settings,
+        }));
+      }
+      if (url === '/setup-actions?token=abc123' && options?.method === 'POST') {
+        posts.push(JSON.parse(String(options.body)));
+        return Promise.resolve(response({ id: 22, type: 'app-settings' }, 201));
+      }
+      if (url === '/setup-actions/22?token=abc123') return Promise.resolve(response({ id: 22, pending: false }));
+      return Promise.resolve(response({ error: 'unexpected request' }, 500));
+    });
+    const dom = new JSDOM(PAGE_HTML, {
+      runScripts: 'dangerously',
+      url: 'http://host/?token=abc123',
+      beforeParse(window) {
+        Object.defineProperty(window.navigator, 'languages', { value: ['en'] });
+        window.fetch = fetchMock as unknown as typeof window.fetch;
+        window.HTMLFormElement.prototype.reportValidity = () => true;
+      },
+    });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const doc = dom.window.document;
+    const form = doc.querySelector<HTMLFormElement>('#app-settings-form')!;
+    const theme = form.querySelector<HTMLSelectElement>('[name="theme"]')!;
+    expect(Array.from(theme.options).map(option => option.value))
+      .toEqual(['midnight', 'daylight', 'custom-1']);
+    expect(Array.from(theme.options).map(option => option.textContent))
+      .toEqual(['Midnight', 'Daylight', 'Mine']);
+    expect(theme.value).toBe('midnight');
+    expect(form.querySelector<HTMLSelectElement>('[name="locale"]')!.value).toBe('system');
+    expect(form.querySelector<HTMLInputElement>('[data-custom-index]')!.dataset.customId).toBe('custom-1');
+    expect(form.querySelector<HTMLInputElement>('[data-offset-url="http://host/epg.xml"]')!.value).toBe('30');
+
+    theme.value = 'daylight';
+    theme.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    const autoPlay = form.querySelector<HTMLInputElement>('[name="autoPlay"]')!;
+    autoPlay.checked = false;
+    autoPlay.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    const livePreview = form.querySelector<HTMLInputElement>('[name="livePreview"]')!;
+    livePreview.checked = true;
+    livePreview.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    const epgRefresh = form.querySelector<HTMLInputElement>('[name="epgRefreshHours"]')!;
+    epgRefresh.value = '6';
+    epgRefresh.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+
+    form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(posts).toEqual([{
+      type: 'app-settings',
+      patch: {
+        theme: 'daylight',
+        autoPlay: false,
+        livePreview: true,
+        epgRefreshHours: 6,
+      },
+    }]);
+    dom.window.close();
+  });
 });
 
 const OFFLINE = Symbol('offline');

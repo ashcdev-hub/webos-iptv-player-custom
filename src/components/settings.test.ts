@@ -37,6 +37,8 @@ const {
         username: string;
         password: string;
         liveCategories?: { mode: 'include' | 'exclude'; ids: string[] };
+        vodCategories?: { mode: 'include' | 'exclude'; ids: string[] };
+        seriesCategories?: { mode: 'include' | 'exclude'; ids: string[] };
       };
     }[],
     manualEpgSources: [] as ManualEpgSource[],
@@ -212,6 +214,8 @@ const {
     xtreamMock: {
       getAccountInfo: vi.fn(async (): Promise<XtreamAccountInfo | null> => null),
       getLiveCategories: vi.fn(async (): Promise<XtreamLiveCategory[]> => []),
+      getVodCategories: vi.fn(async (): Promise<{ id: string; name: string }[]> => []),
+      getSeriesCategories: vi.fn(async (): Promise<{ id: string; name: string }[]> => []),
     },
     healthMock: {
       getSummary: vi.fn((channels: unknown[]) => ({
@@ -256,6 +260,8 @@ vi.mock('../services/xtream-client', () => ({
   createXtreamClient: () => ({
     getAccountInfo: xtreamMock.getAccountInfo,
     getLiveCategories: xtreamMock.getLiveCategories,
+    getVodCategories: xtreamMock.getVodCategories,
+    getSeriesCategories: xtreamMock.getSeriesCategories,
   }),
 }));
 vi.mock('../services/upload-client', () => ({
@@ -1231,7 +1237,7 @@ describe('Settings theme picker', () => {
   beforeEach(() => settings.render());
 
   it('renders a swatch per registered theme with the saved theme active', () => {
-    expect(container.querySelectorAll('.theme-swatch[data-theme-id]')).toHaveLength(17);
+    expect(container.querySelectorAll('.theme-swatch[data-theme-id]')).toHaveLength(18);
     expect(container.querySelector('.theme-swatch.active')!.getAttribute('data-theme-id')).toBe('midnight');
   });
 
@@ -3909,6 +3915,39 @@ describe('Settings Xtream Live categories', () => {
 
     click('#save-settings');
     expect(savedXtream()[0].xtream?.liveCategories).toEqual({ mode: 'include', ids: ['c1', 'c3'] });
+    expect(onSave).toHaveBeenCalledWith('reload');
+  });
+
+  it('saves the series picker result under the series snapshot key', async () => {
+    xtreamMock.getSeriesCategories.mockResolvedValue([
+      { id: 'c1', name: 'Alpha' },
+      { id: 'c2', name: 'Bravo' },
+      { id: 'c3', name: 'Charlie' },
+    ]);
+    state.playlists = [account()];
+    storageMock.setLiveCategorySnapshot.mockImplementation(
+      ((id: string, snap: XtreamLiveCategorySnapshot) => { snapshots.set(id, snap); }) as () => void,
+    );
+    settings.render();
+    click('#xtream-entries .xtream-series-categories');
+    await flush();
+
+    expect(picker()!.classList.contains('hidden')).toBe(false);
+    expect(picker()!.querySelector('.live-category-heading')!.textContent).toBe('Series categories');
+    picker()!.querySelector<HTMLElement>('[data-category-id="c2"]')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    Focus.owner()!.handle('yellow');
+
+    expect(storageMock.setLiveCategorySnapshot).toHaveBeenCalledWith('x1|series', {
+      knownIds: ['c1', 'c2', 'c3'],
+      announcedIds: [],
+      counts: {},
+    });
+    const btn = container.querySelector<HTMLElement>('#xtream-entries .xtream-series-categories')!;
+    expect(btn.querySelector('.xtream-live-categories-value')?.textContent).toBe('2 of 3');
+
+    click('#save-settings');
+    expect(savedXtream()[0].xtream?.seriesCategories).toEqual({ mode: 'include', ids: ['c1', 'c3'] });
     expect(onSave).toHaveBeenCalledWith('reload');
   });
 

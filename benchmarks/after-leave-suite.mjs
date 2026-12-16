@@ -76,7 +76,7 @@ export function installPhoneRemoteProbe() {
   } catch {
     return;
   }
-  const service = 'com.lennylxx.iptv.service';
+  const service = 'com.ash.iptvplayer.service';
   const fakePort = 16888;
   const subscribers = [];
   const queue = [];
@@ -190,7 +190,7 @@ export function readServicePort() {
       }
       done(port);
     };
-    bridge.call('luna://com.lennylxx.iptv.service/heartbeat', '{}');
+    bridge.call('luna://com.ash.iptvplayer.service/heartbeat', '{}');
   });
 }
 

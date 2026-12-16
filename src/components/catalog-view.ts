@@ -107,6 +107,7 @@ export interface CatalogHandlers {
   onRevealTabBar: () => void;
   onBack: () => void;
   onPlayVod: (req: Omit<VodPlayback, 'onBack'>) => void;
+  onManageCategories?: (kind: 'vod' | 'series', accountId: string) => void;
 }
 
 // Which titles a category grid lists, by the viewer's marks.
@@ -1272,6 +1273,10 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
       return;
     }
     if (el.closest('.catalog-sort')) {
+      if (el.hasAttribute('data-manage-categories') && this.handlers.onManageCategories) {
+        this.handlers.onManageCategories(this.parentalKind, this.account.id);
+        return;
+      }
       const direction = el.dataset.sortDirection;
       if (direction === 'asc' || direction === 'desc') {
         this.applySort({
@@ -2721,6 +2726,11 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
             `)}
           </div>
         ` : ''}
+        ${this.mode === 'browse' && this.handlers.onManageCategories ? html`
+          <button class="btn btn-secondary catalog-manage-categories" type="button"
+                  data-focusable data-key="manage-categories" data-manage-categories>
+            ${t('catalog.manageCategories')}
+          </button>` : ''}
         ${this.mode === 'grid' && !this.collection ? this.filterControls() : ''}
       </div>
     `;

@@ -142,6 +142,7 @@ export const ES_MESSAGES = {
   'epg.catchupUnavailable': 'Este programa no está disponible en catch-up.',
   'catalog.continueWatching': 'Seguir viendo',
   'catalog.sortBy': 'Ordenar por',
+  'catalog.manageCategories': 'Administrar categorías',
   'catalog.sortDefault': 'Predeterminado',
   'catalog.sortAdded': 'Fecha de incorporación',
   'catalog.sortRating': 'Valoración',
@@ -754,6 +755,8 @@ export const ES_MESSAGES = {
   'duration.hoursMinutes': '{hours} h {minutes} min',
   'duration.minutes': '{minutes} min',
   'liveCategories.title': 'Categorías en vivo',
+  'vodCategories.title': 'Categorías de películas',
+  'seriesCategories.title': 'Categorías de series',
   'liveCategories.all': 'Todas',
   'liveCategories.summary': '{count} de {total}',
   'liveCategories.newBadge': {

@@ -146,6 +146,7 @@ export const RU_MESSAGES = {
   'epg.catchupUnavailable': 'Эта передача недоступна в архиве.',
   'catalog.continueWatching': 'Продолжить просмотр',
   'catalog.sortBy': 'Сортировка',
+  'catalog.manageCategories': 'Управлять категориями',
   'catalog.sortDefault': 'По умолчанию',
   'catalog.sortAdded': 'Дата добавления',
   'catalog.sortRating': 'Рейтинг',
@@ -784,6 +785,8 @@ export const RU_MESSAGES = {
   'duration.hoursMinutes': '{hours} ч {minutes} мин',
   'duration.minutes': '{minutes} мин',
   'liveCategories.title': 'Категории эфира',
+  'vodCategories.title': 'Категории фильмов',
+  'seriesCategories.title': 'Категории сериалов',
   'liveCategories.all': 'Все',
   'liveCategories.summary': '{count} из {total}',
   'liveCategories.newBadge': {

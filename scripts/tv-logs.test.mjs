@@ -7,7 +7,7 @@ describe('tv-logs --service', () => {
 
     expect(command).toContain('log_dir=/media/internal');
     expect(command).toContain('log_dir=/tmp');
-    expect(command).toContain('log="$log_dir/com.lennylxx.iptv.service.log"');
+    expect(command).toContain('log="$log_dir/com.ash.iptvplayer.service.log"');
     expect(command).toContain('tail -n 0 -F "$log"');
     expect(command).not.toContain('cat "$log.1"');
     expect(command).not.toContain('kill');

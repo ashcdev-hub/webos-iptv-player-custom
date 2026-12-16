@@ -1,4 +1,5 @@
 import type {
+  XtreamCategoryFilter,
   XtreamLiveCategoryFilter,
   XtreamLiveCategorySnapshot,
 } from '../types';
@@ -113,3 +114,21 @@ export function createGroupNameMatcher(filter: XtreamGroupNameFilter): (group: s
     return keep;
   };
 }
+
+/** The same normalization for Movies/Series category filters. */
+export function normalizeCategoryFilter(
+  value: unknown,
+): XtreamCategoryFilter | undefined {
+  return normalizeLiveCategoryFilter(value);
+}
+
+export function filterCatalogCategories<T extends { id: string }>(
+  filter: XtreamCategoryFilter | undefined,
+  categories: readonly T[],
+): T[] {
+  if (!filter) return categories.slice();
+  const keep = createLiveCategoryMatcher(filter);
+  return categories.filter(category => keep([category.id]));
+}
+
+

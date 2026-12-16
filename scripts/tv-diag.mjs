@@ -20,7 +20,7 @@ import { formatOptions, parseArgs } from './cli-args.mjs';
 import { palmbusCommand } from './tv-handle.mjs';
 import { SERVICE_LOG_PATH } from './tv-logs.mjs';
 
-const DEFAULT_APP_ID = 'com.lennylxx.iptv';
+const DEFAULT_APP_ID = 'com.ash.iptvplayer';
 const DEFAULT_PORT = 9998;
 const DEFAULT_TIMEOUT_MS = 30000;
 const DEFAULT_DURATION_MS = 15000;

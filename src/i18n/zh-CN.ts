@@ -140,6 +140,7 @@ export const ZH_CN_MESSAGES = {
   'epg.catchupUnavailable': '此节目暂不支持回看。',
   'catalog.continueWatching': '继续观看',
   'catalog.sortBy': '排序方式',
+  'catalog.manageCategories': '管理分类',
   'catalog.sortDefault': '默认',
   'catalog.sortAdded': '加入日期',
   'catalog.sortRating': '评分',
@@ -739,6 +740,8 @@ export const ZH_CN_MESSAGES = {
   'duration.hoursMinutes': '{hours}小时{minutes}分钟',
   'duration.minutes': '{minutes}分钟',
   'liveCategories.title': '直播分类',
+  'vodCategories.title': '电影分类',
+  'seriesCategories.title': '剧集分类',
   'liveCategories.all': '全部',
   'liveCategories.summary': '{count}/{total}',
   'liveCategories.newBadge': {

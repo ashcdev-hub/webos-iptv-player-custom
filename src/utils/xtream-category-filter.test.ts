@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   createLiveCategoryMatcher,
+  filterCatalogCategories,
   filterLiveStreams,
   createGroupNameMatcher,
   liveCategoryCounts,
   liveCategoryGroupFilter,
   newLiveCategoryIds,
+  normalizeCategoryFilter,
   normalizeGroupName,
   normalizeLiveCategoryFilter,
 } from './xtream-category-filter';
@@ -128,4 +130,27 @@ describe('group-name fallback', () => {
   it('returns null when the category list is unavailable', () => {
     expect(liveCategoryGroupFilter({ mode: 'include', ids: ['c1'] }, [])).toBeNull();
   });
+});
+
+describe('catalog category filters', () => {
+  const categories = [
+    { id: 'c1', name: 'Alpha' },
+    { id: 'c2', name: 'Bravo' },
+    { id: 'c3', name: 'Charlie' },
+  ];
+
+  it('normalizes like the Live filter', () => {
+    expect(normalizeCategoryFilter({ mode: 'exclude', ids: ['c2', 'c2'] }))
+      .toEqual({ mode: 'exclude', ids: ['c2'] });
+    expect(normalizeCategoryFilter({ mode: 'include', ids: [] })).toBeUndefined();
+  });
+
+  it('keeps categories by include and exclude mode', () => {
+    expect(filterCatalogCategories({ mode: 'exclude', ids: ['c2'] }, categories).map(c => c.id))
+      .toEqual(['c1', 'c3']);
+    expect(filterCatalogCategories({ mode: 'include', ids: ['c3'] }, categories).map(c => c.id))
+      .toEqual(['c3']);
+    expect(filterCatalogCategories(undefined, categories)).toHaveLength(3);
+  });
+
 });

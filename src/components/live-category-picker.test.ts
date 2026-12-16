@@ -91,6 +91,13 @@ describe('LiveCategoryPicker', () => {
     expect(root().querySelector('.source-toggle')!.getAttribute('data-enabled')).toBe('false');
   });
 
+  it('titles the picker for movies and series kinds', async () => {
+    await open({ kind: 'vod' });
+    expect(root().querySelector('.live-category-heading')!.textContent).toBe('Movies categories');
+    await open({ kind: 'series' });
+    expect(root().querySelector('.live-category-heading')!.textContent).toBe('Series categories');
+  });
+
   it('puts unseen categories in a New section at the top', async () => {
     await open({
       filter: { mode: 'include', ids: ['c1'] },

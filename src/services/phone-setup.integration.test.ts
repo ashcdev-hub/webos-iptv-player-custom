@@ -154,6 +154,7 @@ describe('phone setup synchronization', () => {
         apiKeyConfigured: true,
         extraHeadersConfigured: false,
       },
+      settings: expect.anything(),
     });
     expect((state as { xtreamAccounts: Array<Record<string, unknown>> })
       .xtreamAccounts[0]).not.toHaveProperty('password');

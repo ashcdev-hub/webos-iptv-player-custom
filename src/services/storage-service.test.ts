@@ -370,8 +370,8 @@ describe('StorageService', () => {
     expect(StorageService.getEpgOffsets()).toEqual({});
   });
 
-  it('defaults the theme to midnight and round-trips a selection', () => {
-    expect(StorageService.getTheme()).toBe('midnight');
+  it('defaults the theme to black-white and round-trips a selection', () => {
+    expect(StorageService.getTheme()).toBe('black-white');
     StorageService.setTheme('arctic');
     expect(StorageService.getTheme()).toBe('arctic');
   });

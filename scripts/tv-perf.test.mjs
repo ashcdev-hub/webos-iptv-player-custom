@@ -946,8 +946,8 @@ describe('parsePerformanceArgs', () => {
       intervalMs: 1000,
       durationMs: null,
       mode: 'monitor',
-      appId: 'com.lennylxx.iptv',
-      target: 'com.lennylxx.iptv',
+      appId: 'com.ash.iptvplayer',
+      target: 'com.ash.iptvplayer',
       targetSelection: 'legacy-tv-app',
     });
   });

@@ -180,13 +180,15 @@ export interface ParsedEpg {
   tzOffsetMinutes?: number | null;
 }
 
-/** Which Xtream Live categories an account loads. `include` lists the kept
+/** Which Xtream categories an account loads. `include` lists the kept
  *  categories, so a new provider category stays out; `exclude` lists the
  *  dropped ones, so a new category is kept. */
-export interface XtreamLiveCategoryFilter {
+export interface XtreamCategoryFilter {
   mode: 'include' | 'exclude';
   ids: string[];
 }
+
+export type XtreamLiveCategoryFilter = XtreamCategoryFilter;
 
 /** Category ids an account's user has reviewed, kept outside the playlist
  *  entry so updating it never invalidates the parsed-playlist cache. */
@@ -219,7 +221,9 @@ export interface PlaylistEntry {
     username: string;
     password: string;
     liveOutput?: import('./utils/xtream-url').XtreamLiveOutputPreference;
-    liveCategories?: XtreamLiveCategoryFilter;
+    liveCategories?: XtreamCategoryFilter;
+    vodCategories?: XtreamCategoryFilter;
+    seriesCategories?: XtreamCategoryFilter;
   };
   /** Channel count, populated for 'upload' entries by reconcile() from UploadMeta. */
   count?: number;

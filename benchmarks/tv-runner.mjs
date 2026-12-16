@@ -78,7 +78,7 @@ import {
   withAppStopped,
 } from './app-teardown.mjs';
 
-const APP_ID = 'com.lennylxx.iptv';
+const APP_ID = 'com.ash.iptvplayer';
 const ACCOUNT_ID = 'benchmark-x1';
 const EPG_URL = 'http://host/benchmark-epg';
 const BACKUP_KEY = '__tv_benchmark_backup__';

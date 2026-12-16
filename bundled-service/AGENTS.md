@@ -3,7 +3,7 @@
 Scoped to `bundled-service/`; the root `AGENTS.md` still applies.
 
 A sandbox-separate Node (CommonJS) webOS service,
-`com.lennylxx.iptv.service`. It hosts LAN phone setup and M3U uploads and,
+`com.ash.iptvplayer.service`. It hosts LAN phone setup and M3U uploads and,
 in Developer Mode, interactive program-reminder alerts. It also reads
 manifests with channel headers for the app's Luna playback, and
 proxies header streams on loopback for the app's Local proxy mode, and

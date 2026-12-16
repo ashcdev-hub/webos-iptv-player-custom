@@ -15,7 +15,7 @@ on newer TVs and supplies focused fallbacks for Node 0.12.
 ```
 ┌──────────────────┐  Luna  ┌─────────────────────────────┐  HTTP  ┌──────────────────┐
 │ App (browser)    │◀──────▶│  Bundled service            │◀──────▶│  Phone / laptop  │
-│  src/app.ts      │        │  com.lennylxx.iptv.service  │  LAN   │  phone page      │
+│  src/app.ts      │        │  com.ash.iptvplayer.service  │  LAN   │  phone page      │
 │  LAN clients     │        │  lan/ + setup/ + upload/    │        │  (/)             │
 └──────────────────┘        └─────────────────────────────┘        └──────────────────┘
             ▲                             │
@@ -92,9 +92,9 @@ Request:
 - **Caller:** only the app is answered, identified by the LS2 application
   id, then the sender service name, then webos-service's `message.sender`;
   a lookup that throws counts as empty.
-  An application id or `message.sender` must be `com.lennylxx.iptv`,
+  An application id or `message.sender` must be `com.ash.iptvplayer`,
   alone or with WAM's `" <pid>"` suffix; only a sender service name may
-  also be `com.lennylxx.iptv-<digits>`, since another app's id can end
+  also be `com.ash.iptvplayer-<digits>`, since another app's id can end
   in `-<digits>`. Any other caller gets `denied` without a request being
   made, and the service logs the denial with the caller's id, every digit
   replaced by `N`, and which lookup supplied it.

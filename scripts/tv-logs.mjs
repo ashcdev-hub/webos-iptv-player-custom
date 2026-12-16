@@ -22,14 +22,14 @@ import {
   subscribeCdpLogs,
 } from './cdp-logs.mjs';
 
-const DEFAULT_APP_ID = 'com.lennylxx.iptv';
+const DEFAULT_APP_ID = 'com.ash.iptvplayer';
 const DEFAULT_PORT = 9998;
 const DEFAULT_SECONDS = 0;
 // Mirrors serviceLogDir() in bundled-service/src/service-log.ts.
 export const SERVICE_LOG_PATH = [
   'node_major=$(node -e \'process.stdout.write(process.versions.node.split(".")[0])\')',
   'if [ "$node_major" -ge 20 ]; then log_dir=/media/internal; else log_dir=/tmp; fi',
-  'log="$log_dir/com.lennylxx.iptv.service.log"',
+  'log="$log_dir/com.ash.iptvplayer.service.log"',
 ].join('; ');
 
 const usage = 'Usage: tv-logs.mjs [--app <id>] [--port '

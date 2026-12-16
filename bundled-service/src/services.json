@@ -1,9 +1,9 @@
 {
-  "id": "com.lennylxx.iptv.service",
+  "id": "com.ash.iptvplayer.service",
   "description": "Bundled webOS JS service for the IPTV player",
   "services": [
     {
-      "name": "com.lennylxx.iptv.service"
+      "name": "com.ash.iptvplayer.service"
     }
   ]
 }
