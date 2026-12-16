@@ -121,6 +121,7 @@ interface GridFilter {
 
 const NO_FILTER: GridFilter = { query: '', genre: '', show: 'all' };
 const FILTER_QUERY_DELAY_MS = 300;
+const ALL_SEARCH_CATEGORY_ID = '__all__';
 
 // Provider genre fields list several genres in one string.
 export function splitGenres(value: string | undefined): string[] {
@@ -221,6 +222,19 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
   protected mode: Mode = 'browse';
   protected categories: C[] = [];
   private railSlots: RailSlot<C, I>[] = [];
+  private browseQuery = '';
+  private browseSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  private allItemsList: I[] | null = null;
+  private allItemsForAccount: string | null = null;
+  private allItemsPromise: Promise<void> | null = null;
+  private allItemsLoading = false;
+  private allItemsError = false;
+  private allLoadGeneration = 0;
+  private searchGroupsCache: {
+    query: string; list: I[]; hidden: Set<string>; conceal: boolean;
+    groups: { category: C; items: I[] }[];
+  } | null = null;
+  private searchRailTotals: Record<string, number> | null = null;
   // Bumped by open(): a rail load from an earlier browse never lands.
   private railGeneration = 0;
   private railAccountId: string | null = null;
@@ -363,7 +377,7 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
       // the control the pointer rested on is no longer picked as the caret goes.
       onRelease: () => {
         this.notedKey = null;
-        this.filterInput()?.blur();
+        this.caretInput()?.blur();
       },
     });
     ProgramTranslation.subscribe(() => {
@@ -371,6 +385,14 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
     });
     this.container.addEventListener('input', (e: Event) => {
       const input = e.target as HTMLInputElement;
+      if (input.classList.contains('catalog-browse-search-input')) {
+        if (this.browseSearchTimer) clearTimeout(this.browseSearchTimer);
+        this.browseSearchTimer = setTimeout(() => {
+          this.browseSearchTimer = null;
+          this.commitBrowseQuery(input.value);
+        }, FILTER_QUERY_DELAY_MS);
+        return;
+      }
       if (!input.classList.contains('catalog-filter-input')) return;
       if (this.filterTimer) clearTimeout(this.filterTimer);
       this.filterTimer = setTimeout(() => {
@@ -381,6 +403,35 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
     // The key handler leaves a text field its keys, so the field owns its ways out.
     this.container.addEventListener('keydown', (e: KeyboardEvent) => {
       const input = e.target as HTMLInputElement;
+      if (input.classList.contains('catalog-browse-search-input')) {
+        const back = e.key === 'Escape' || e.keyCode === CONFIG.KEYS.BACK;
+        const up = e.key === 'ArrowUp' || e.keyCode === CONFIG.KEYS.UP;
+        const down = e.key === 'ArrowDown' || e.keyCode === CONFIG.KEYS.DOWN;
+        const enter = e.key === 'Enter' || e.keyCode === CONFIG.KEYS.ENTER;
+        if (!back && !up && !down && !enter) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.flushBrowseQuery(input);
+        if (back) {
+          input.blur();
+          this.clearBrowseQuery();
+          const fresh = this.browseSearchInput();
+          if (fresh) this.place(fresh, 'key');
+          return;
+        }
+        if (enter && this.browseQuery.trim() && this.allItemsList) {
+          this.openSearchGrid();
+          return;
+        }
+        input.blur();
+        this.place(input, 'key');
+        if (up) {
+          if (!this.nav.move('up')) this.handlers.onRevealTabBar();
+        } else if (down || enter) {
+          this.nav.move('down');
+        }
+        return;
+      }
       if (!input.classList.contains('catalog-filter-input')) return;
       const back = e.key === 'Escape' || e.keyCode === CONFIG.KEYS.BACK;
       const up = e.key === 'ArrowUp' || e.keyCode === CONFIG.KEYS.UP;
@@ -411,7 +462,7 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
       const menu = this.openSortMenu();
       if (menu && !menu.contains(target)) return;
       // The caret keeps the keys; the ring follows the pointer once it leaves.
-      const caret = this.filterInput();
+      const caret = this.caretInput();
       if (caret && document.activeElement === caret && target !== caret) {
         this.notedKey = this.keyFor(target);
         return;
@@ -419,6 +470,14 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
       this.place(target, 'pointer');
     });
     this.container.addEventListener('focusout', (e: FocusEvent) => {
+      if ((e.target as HTMLElement).classList.contains('catalog-browse-search-input')) {
+        this.flushBrowseQuery(e.target as HTMLInputElement);
+        const noted = this.notedKey;
+        this.notedKey = null;
+        const el = noted !== null ? this.resolveKey(noted) : null;
+        if (el) this.place(el, 'pointer');
+        return;
+      }
       if (!(e.target as HTMLElement).classList.contains('catalog-filter-input')) return;
       // However the caret left, the field's text is what the grid shows.
       this.flushQuery(e.target as HTMLInputElement);
@@ -545,6 +604,11 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
   protected onTranslationChanged(): void { this.renderDetail(false); }
   protected onRequestSessionReset(): void {}
   protected abstract collectionEntries(kind: CollectionKind): CollectionEntry[];
+  protected abstract get allSearchPlaceholderKey(): 'catalog.searchAllMovies' | 'catalog.searchAllSeries';
+  // The account's whole list for the browse search; null where the section has none.
+  protected loadAllItemsSource(): ((account: PlaylistEntry, signal?: AbortSignal) => Promise<I[]>) | null {
+    return null;
+  }
   // A tile id that isn't in a loaded category (Continue/Watchlist); default none.
   protected fallbackItem(_id: string): I | null { return null; }
   // Hero when no rail item exists (Movies falls back to a resumed item); default none.
@@ -930,6 +994,16 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
   private dropBrowse(): void {
     if (this.filterTimer) clearTimeout(this.filterTimer);
     this.filterTimer = null;
+    if (this.browseSearchTimer) clearTimeout(this.browseSearchTimer);
+    this.browseSearchTimer = null;
+    this.browseQuery = '';
+    this.allItemsList = null;
+    this.allItemsForAccount = null;
+    this.allItemsPromise = null;
+    this.allItemsLoading = false;
+    this.allItemsError = false;
+    this.allLoadGeneration++;
+    this.searchGroupsCache = null;
     this.railGeneration++;
     this.railRequests = {};
     this.railsDirty = false;
@@ -977,6 +1051,16 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
     this.categories = [];
     this.railSlots = [];
     this.railGeneration++;
+    if (this.allItemsForAccount !== account.id) {
+      this.allItemsList = null;
+      this.allItemsPromise = null;
+      this.allItemsForAccount = null;
+    }
+    if (this.browseSearchTimer) clearTimeout(this.browseSearchTimer);
+    this.browseSearchTimer = null;
+    this.allLoadGeneration++;
+    this.browseQuery = '';
+    this.searchGroupsCache = null;
     this.railAccountId = account.id;
     this.railRequests = {};
     this.railsDirty = false;
@@ -1251,6 +1335,12 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
       this.clearLayer('grid');
       return;
     }
+    if (this.mode === 'browse' && this.browseQuery) {
+      this.clearBrowseQuery();
+      const input = this.browseSearchInput();
+      if (input) this.place(input, 'key');
+      return;
+    }
     this.handlers.onBack();
   }
 
@@ -1270,6 +1360,10 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
     }
     if (el.hasAttribute('data-all-categories')) {
       void this.openAllCategories();
+      return;
+    }
+    if (el.classList.contains('catalog-browse-search-input')) {
+      (el as HTMLInputElement).focus();
       return;
     }
     if (el.closest('.catalog-sort')) {
@@ -1900,6 +1994,14 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
     return this.layers.grid.querySelector<HTMLInputElement>('.catalog-filter-input');
   }
 
+  // Whichever search field holds the caret in the active layer.
+  private caretInput(): HTMLInputElement | null {
+    const grid = this.filterInput();
+    if (grid && document.activeElement === grid) return grid;
+    const browse = this.mode === 'browse' ? this.browseSearchInput() : null;
+    return browse && document.activeElement === browse ? browse : grid ?? browse;
+  }
+
   // The category grid's titles after the viewer's genre, show, and search filters.
   private gridItems(): I[] {
     const cat = this.gridCategory;
@@ -1997,6 +2099,153 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
     this.place(el, this.placementVia());
   }
 
+  private browseSearchInput(): HTMLInputElement | null {
+    return this.layers.browse.querySelector<HTMLInputElement>('.catalog-browse-search-input');
+  }
+
+  private commitBrowseQuery(value: string): void {
+    if (value === this.browseQuery) return;
+    this.browseQuery = value;
+    this.searchGroupsCache = null;
+    if (value.trim()) this.ensureAllItems();
+    if (this.mode === 'browse') this.renderBrowse(false);
+  }
+
+  private flushBrowseQuery(input: HTMLInputElement): void {
+    if (this.browseSearchTimer) {
+      clearTimeout(this.browseSearchTimer);
+      this.browseSearchTimer = null;
+    }
+    this.commitBrowseQuery(input.value);
+  }
+
+  private clearBrowseQuery(): void {
+    if (this.browseSearchTimer) {
+      clearTimeout(this.browseSearchTimer);
+      this.browseSearchTimer = null;
+    }
+    this.browseQuery = '';
+    this.searchGroupsCache = null;
+    if (this.mode === 'browse') this.renderBrowse(false);
+    const input = this.browseSearchInput();
+    if (input) input.value = '';
+  }
+
+  // The account's whole list for the browse search, loaded detached from the
+  // view's own requests so a slow first download still writes the catalog
+  // cache when the viewer moves on (the in-memory list is dropped instead).
+  private ensureAllItems(): void {
+    const account = this.account;
+    const loader = this.loadAllItemsSource();
+    if (!account || !loader) return;
+    if (this.allItemsForAccount === account.id && (this.allItemsList || this.allItemsPromise)) return;
+    const generation = ++this.allLoadGeneration;
+    this.allItemsForAccount = account.id;
+    this.allItemsList = null;
+    this.allItemsError = false;
+    this.allItemsLoading = true;
+    this.searchGroupsCache = null;
+    this.allItemsPromise = loader(account, undefined).then(items => {
+      if (generation !== this.allLoadGeneration) return;
+      this.allItemsList = items;
+      this.allItemsPromise = null;
+      this.allItemsLoading = false;
+      this.searchGroupsCache = null;
+      if (this.mode === 'browse' && this.browseQuery.trim()) this.renderBrowse(false);
+    }, () => {
+      if (generation !== this.allLoadGeneration) return;
+      this.allItemsPromise = null;
+      this.allItemsLoading = false;
+      this.allItemsError = true;
+      this.allItemsForAccount = null;
+      if (this.mode === 'browse' && this.browseQuery.trim()) this.renderBrowse(false);
+    });
+  }
+
+  // The browse search's matches grouped by their real categories, in
+  // category order, each group in the viewer's sort order.
+  private searchGroups(): { category: C; items: I[] }[] {
+    const account = this.account;
+    const list = this.allItemsList;
+    const query = foldSearchText(this.browseQuery.trim());
+    if (!account || !list || !query) return [];
+    const hidden = this.hiddenIds;
+    const concealing = ParentalControlService.concealing;
+    const cache = this.searchGroupsCache;
+    if (cache && cache.query === query && cache.list === list
+      && cache.hidden === hidden && cache.conceal === concealing) return cache.groups;
+    let folded = this.foldedNames.get(list);
+    if (!folded) {
+      folded = {};
+      for (const item of list) folded[this.itemId(item)] = foldSearchText(this.itemName(item));
+      this.foldedNames.set(list, folded);
+    }
+    const byCategory = new Map<string, I[]>();
+    for (const item of list) {
+      const id = this.itemId(item);
+      if (hidden.has(id)) continue;
+      if ((folded[id] ?? '').indexOf(query) < 0) continue;
+      if (concealing && ParentalControlService.isConcealed(catalogParentalRequest(this.parentalKind, {
+        accountId: account.id,
+        categoryId: this.itemCategoryId(item),
+        name: this.itemName(item),
+        id,
+      }))) continue;
+      const categoryId = this.itemCategoryId(item);
+      const group = byCategory.get(categoryId);
+      if (group) group.push(item);
+      else byCategory.set(categoryId, [item]);
+    }
+    const groups: { category: C; items: I[] }[] = [];
+    for (const category of this.categories) {
+      const items = byCategory.get(category.id);
+      if (items?.length) {
+        groups.push({ category, items: sortCatalogItems(items, this.sort.by, getLocale(), this.sort.direction) });
+      }
+    }
+    this.searchGroupsCache = { query, list, hidden, conceal: concealing, groups };
+    return groups;
+  }
+
+  // The whole visible list for the flat all-results grid Enter opens.
+  private visibleAllItems(): I[] {
+    const account = this.account;
+    const list = this.allItemsList;
+    if (!account || !list) return [];
+    const concealing = ParentalControlService.concealing;
+    return list.filter(item => {
+      if (this.hiddenIds.has(this.itemId(item))) return false;
+      return !concealing || !ParentalControlService.isConcealed(catalogParentalRequest(this.parentalKind, {
+        accountId: account.id,
+        categoryId: this.itemCategoryId(item),
+        name: this.itemName(item),
+        id: this.itemId(item),
+      }));
+    });
+  }
+
+  private openSearchGrid(): void {
+    if (!this.account || !this.allItemsList || !this.browseQuery.trim()) return;
+    this.setCategoryItems(ALL_SEARCH_CATEGORY_ID, this.visibleAllItems());
+    void this.openGrid(ALL_SEARCH_CATEGORY_ID);
+  }
+
+  private searchRailsMarkup(): Safe {
+    if (!this.allItemsList) {
+      return html`<p class="catalog-hint">${
+        this.allItemsError && !this.allItemsLoading ? t('catalog.allLoadFailed') : t('catalog.loadingAll')}</p>`;
+    }
+    const groups = this.searchGroups();
+    if (!groups.length) return html`<p class="catalog-hint">${t('catalog.noFilterMatches')}</p>`;
+    // A common substring can match hundreds of categories; render the first
+    // few rails and let a narrower query surface the rest.
+    const shown = groups.slice(0, 12);
+    this.searchRailTotals = {};
+    for (const group of shown) this.searchRailTotals[group.category.id] = group.items.length;
+    return html`${shown.map(group =>
+      this.categoryRail({ category: group.category, items: group.items.slice(0, CONFIG.XTREAM.RAIL_ITEMS) }))}`;
+  }
+
   private filterControls(): Safe {
     const cat = this.gridCategory;
     const genres = cat ? this.categoryGenres(cat.id, this.filter.show) : [];
@@ -2076,7 +2325,11 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
 
   protected findItem(categoryId: string, id: string): I | null {
     const inCat = this.serverItemsByCategory[categoryId] ?? this.itemsByCategory[categoryId] ?? [];
-    return inCat.find((x) => this.itemId(x) === id) ?? this.fallbackItem(id);
+    const found = inCat.find((x) => this.itemId(x) === id);
+    if (found) return found;
+    const inAll = this.allItemsList?.find(item =>
+      this.itemId(item) === id && (!categoryId || this.itemCategoryId(item) === categoryId));
+    return inAll ?? this.fallbackItem(id);
   }
 
   // Cancels the grid's previous load; the new one ends with `signal` too
@@ -2098,8 +2351,13 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
     if (!signal || signal.aborted) return;
     this.collection = null;
     this.managing = false;
-    this.gridCategory = this.categories.find((c) => c.id === categoryId) ?? null;
-    this.filter = NO_FILTER;
+    this.gridCategory = this.categories.find((c) => c.id === categoryId)
+      ?? (categoryId === ALL_SEARCH_CATEGORY_ID
+        ? { id: ALL_SEARCH_CATEGORY_ID, name: t(this.allSearchPlaceholderKey) } as C
+        : null);
+    this.filter = !fromSidebar && this.mode === 'browse' && this.browseQuery.trim()
+      ? { ...NO_FILTER, query: this.browseQuery }
+      : NO_FILTER;
     this.filtered = null;
     if (this.filterTimer) clearTimeout(this.filterTimer);
     this.filterTimer = null;
@@ -2375,10 +2633,10 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
   // A rail shows the first RAIL_ITEMS titles; a trailing tile opens the full grid.
   private categoryRail(group: { category: C; items: I[] }): Safe {
     const id = group.category.id;
-    const total = this.itemsByCategory[id]?.length ?? group.items.length;
+    const total = this.searchRailTotals?.[id] ?? this.itemsByCategory[id]?.length ?? group.items.length;
     const tiles = group.items.map((it) => this.tile(it));
     // A category with hidden titles keeps a way to its grid, where Show: Hidden lists them.
-    const hidden = (this.serverItemsByCategory[id]?.length ?? total) > total;
+    const hidden = !this.searchRailTotals && (this.serverItemsByCategory[id]?.length ?? total) > total;
     if (total > group.items.length || hidden) {
       tiles.push(html`
         <div class="catalog-tile catalog-see-all" data-focusable data-key="all:${id}"
@@ -2766,21 +3024,34 @@ export abstract class CatalogView<C extends { id: string; name: string }, I exte
             <div class="catalog-rails">
               <div class="catalog-rails-spacer"></div>
               <div class="catalog-rails-body">
-                ${this.categories.length ? html`
-                  <div class="catalog-entry-row" data-key="entry-row" data-nav-container data-nav-leave-left="" data-nav-leave-right="">${this.allCategoriesButton()}</div>
+                ${this.loadAllItemsSource() ? html`
+                  <div class="catalog-entry-row catalog-browse-search-row" data-nav-container data-nav-leave-left="" data-nav-leave-right="">
+                    <label class="catalog-filter-search catalog-browse-search">
+                      <span class="catalog-filter-icon">${raw(SEARCH_ICON)}</span>
+                      <input type="text" class="settings-input catalog-browse-search-input" data-focusable
+                             data-key="browse-search" value="${this.browseQuery}"
+                             placeholder="${t(this.allSearchPlaceholderKey)}">
+                    </label>
+                  </div>
                 ` : ''}
-                ${continueRail}
-                ${watchlistRail}
-                ${this.categories.length ? this.sortControls() : ''}
-                ${this.railSlots.map((slot) => {
-                  if (this.railHidden(slot)) return '';
-                  return slot.state === 'loaded' ? this.categoryRail(slot) : this.placeholderRail(slot.category);
-                })}
+                ${this.browseQuery.trim() ? this.searchRailsMarkup() : html`
+                  ${this.categories.length ? html`
+                    <div class="catalog-entry-row" data-key="entry-row" data-nav-container data-nav-leave-left="" data-nav-leave-right="">${this.allCategoriesButton()}</div>
+                  ` : ''}
+                  ${continueRail}
+                  ${watchlistRail}
+                  ${this.categories.length ? this.sortControls() : ''}
+                  ${this.railSlots.map((slot) => {
+                    if (this.railHidden(slot)) return '';
+                    return slot.state === 'loaded' ? this.categoryRail(slot) : this.placeholderRail(slot.category);
+                  })}
+                `}
               </div>
             </div>
           `}
       </div>
     `);
+    this.searchRailTotals = null;
     if (this.resetBrowseRailOffsets) {
       browse.querySelectorAll<HTMLElement>(
         '[data-rail-key^="cat:"] .catalog-rail-track',

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import type { AudioTrackOption, SubtitleTrackOption } from '../types';
-import { resolutionBadge, hdrLabel, hdrFromTransfer, frameRateLabel, parseVariants, pickVariant, codecName, audioSummary, subtitleSummary } from './stream-info';
+import { resolutionBadge, hdrLabel, hdrFromTransfer, frameRateLabel, parseVariants, pickVariant, pickNonDolbyVariantUri, codecName, audioSummary, subtitleSummary } from './stream-info';
 
 const a = (over: Partial<AudioTrackOption>): AudioTrackOption => ({ index: 0, label: '', active: false, ...over });
 const s = (over: Partial<SubtitleTrackOption>): SubtitleTrackOption => ({ index: 0, label: '', active: false, ...over });
@@ -119,6 +119,68 @@ describe('pickVariant', () => {
     const v = parseVariants(MASTER);
     expect(pickVariant(v, 1280, 720)).toBeNull();
     expect(pickVariant(v, 0, 0)).toBeNull();
+  });
+});
+
+describe('pickNonDolbyVariantUri', () => {
+  const master = (lines: string[]) => ['#EXTM3U', ...lines].join('\n');
+  const inf = (attrs: string) => `#EXT-X-STREAM-INF:${attrs}`;
+
+  it('picks the HDR10 rendition beside a Dolby Vision one at the same size', () => {
+    const text = master([
+      inf('BANDWIDTH=20000000,RESOLUTION=3840x2160,CODECS="dvh1.05.06,ec-3",VIDEO-RANGE=PQ'),
+      'dv.m3u8',
+      inf('BANDWIDTH=18000000,RESOLUTION=3840x2160,CODECS="hvc1.2.4.L153.B0,ec-3",VIDEO-RANGE=PQ'),
+      'hdr10.m3u8',
+      inf('BANDWIDTH=8000000,RESOLUTION=1920x1080,CODECS="hvc1.1.6.L120.B0,ec-3"'),
+      'sdr.m3u8',
+    ]);
+    expect(pickNonDolbyVariantUri(text, 'http://host/movie/m1.m3u8'))
+      .toBe('http://host/movie/hdr10.m3u8');
+  });
+
+  it('prefers PQ over SDR at the same height even at lower bandwidth', () => {
+    const text = master([
+      inf('BANDWIDTH=20000000,RESOLUTION=3840x2160,CODECS="dvh1.05.06,ec-3",VIDEO-RANGE=PQ'),
+      'dv.m3u8',
+      inf('BANDWIDTH=9000000,RESOLUTION=3840x2160,CODECS="hvc1.2.4.L153.B0,ec-3"'),
+      'sdr.m3u8',
+      inf('BANDWIDTH=8000000,RESOLUTION=3840x2160,CODECS="hvc1.2.4.L153.B0,ec-3",VIDEO-RANGE=PQ'),
+      'hdr.m3u8',
+    ]);
+    expect(pickNonDolbyVariantUri(text, 'http://host/master.m3u8'))
+      .toBe('http://host/hdr.m3u8');
+  });
+
+  it('returns null when every variant is Dolby Vision, with absolute URIs kept', () => {
+    const text = master([
+      inf('BANDWIDTH=20000000,RESOLUTION=3840x2160,CODECS="dvh1.05.06,ec-3",VIDEO-RANGE=PQ'),
+      'http://cdn-host/dv.m3u8',
+    ]);
+    expect(pickNonDolbyVariantUri(text, 'http://host/master.m3u8')).toBeNull();
+  });
+
+  it('returns null when no variant carries Dolby Vision', () => {
+    const text = master([
+      inf('BANDWIDTH=8000000,RESOLUTION=1920x1080,CODECS="hvc1.1.6.L120.B0,ec-3"'),
+      'sdr.m3u8',
+    ]);
+    expect(pickNonDolbyVariantUri(text, 'http://host/master.m3u8')).toBeNull();
+  });
+
+  it('skips a variant listing Dolby Vision beside another video codec', () => {
+    const text = master([
+      inf('BANDWIDTH=22000000,RESOLUTION=3840x2160,CODECS="hvc1.2.4.L153.B0,dvh1.08.07,ec-3",VIDEO-RANGE=PQ'),
+      'dual.m3u8',
+      inf('BANDWIDTH=18000000,RESOLUTION=3840x2160,CODECS="hvc1.2.4.L153.B0,ec-3",VIDEO-RANGE=PQ'),
+      'hdr10.m3u8',
+    ]);
+    expect(pickNonDolbyVariantUri(text, 'http://host/master.m3u8')).toBe('http://host/hdr10.m3u8');
+  });
+
+  it('returns null for a media playlist', () => {
+    const text = ['#EXTM3U', '#EXT-X-TARGETDURATION:10', '#EXTINF:10,', 'seg1.ts'].join('\n');
+    expect(pickNonDolbyVariantUri(text, 'http://host/master.m3u8')).toBeNull();
   });
 });
 

@@ -1155,7 +1155,14 @@ async function commitWithFallback(
 ): Promise<void> {
   if (await commitRecord(store, record, await readEntryMeta(store, key), target.held)) return;
   logHeldFallback(store, 'write', 'page');
-  if (target.held) usePageValue(record, target.held);
+  if (target.held) {
+    // A detached stand-in is empty by design: caching it as the page value
+    // would poison the record as a complete empty list. Refuse instead.
+    if (target.held.record.detached && !target.held.pageValue) {
+      throw new Error('Held value write failed; refusing to cache its stand-in');
+    }
+    usePageValue(record, target.held);
+  }
   target.held = null;
   const measured = record.byteSize;
   record.byteSize = 0;

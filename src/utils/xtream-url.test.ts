@@ -6,7 +6,9 @@ import {
   xtreamPlayerApi,
   xtreamLiveUrl,
   xtreamVodUrl,
+  xtreamVodUrls,
   xtreamEpisodeUrl,
+  xtreamEpisodeUrls,
   xtreamCatchupSource,
   xtreamCatchupSources,
   xtreamCredentialsFromLiveUrl,
@@ -146,11 +148,29 @@ describe('xtreamVodUrl', () => {
     expect(xtreamVodUrl({ baseUrl: 'http://host', username: 'a b', password: 'p/1' }, '5', 'mp4'))
       .toBe('http://host/movie/a%20b/p%2F1/5.mp4');
   });
+  it('requests the HLS rendition with the catalog container as fallback when preferred', () => {
+    expect(xtreamVodUrls(creds, '10', 'mkv', true)).toEqual({
+      url: 'http://host:8080/movie/u1/p1/10.m3u8',
+      fallbackUrl: 'http://host:8080/movie/u1/p1/10.mkv',
+    });
+    expect(xtreamVodUrls(creds, '10', 'm3u8', true)).toEqual({
+      url: 'http://host:8080/movie/u1/p1/10.m3u8',
+    });
+    expect(xtreamVodUrls(creds, '10', 'mkv', false)).toEqual({
+      url: 'http://host:8080/movie/u1/p1/10.mkv',
+    });
+  });
 });
 
 describe('xtreamEpisodeUrl', () => {
   it('builds /series/{user}/{pass}/{id}.{ext} on the normalized base', () => {
     expect(xtreamEpisodeUrl(creds, '42', 'mkv')).toBe('http://host:8080/series/u1/p1/42.mkv');
+  });
+  it('requests the HLS rendition with the catalog container as fallback when preferred', () => {
+    expect(xtreamEpisodeUrls(creds, '42', 'mkv', true)).toEqual({
+      url: 'http://host:8080/series/u1/p1/42.m3u8',
+      fallbackUrl: 'http://host:8080/series/u1/p1/42.mkv',
+    });
   });
 });
 

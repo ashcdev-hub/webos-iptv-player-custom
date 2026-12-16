@@ -3,7 +3,7 @@ import { cancelM3ULoad, fetchAndParseM3UInWorker } from '../parsers/m3u-loader';
 import { cancelXMLTVLoad, fetchAndParseXMLTVInWorker } from '../parsers/xmltv-loader';
 import { cancelLiveStreamsCatalog, loadLiveStreamsCatalog } from '../services/xtream-client';
 import { cancelXtreamCatalogStream, streamXtreamCatalogInWorker } from '../services/xtream-catalog-stream';
-import { adoptHeldValue, measureHeldValue, releaseHeldValue, writeHeldValue } from './held-values';
+import { adoptHeldValue, measureHeldValue, readHeldSlice, releaseHeldValue, writeHeldValue } from './held-values';
 import { exposeWorkerTasks, type WorkerTaskHandlers } from './worker-rpc';
 import { SearchWorkerIndex } from './search-index';
 import { IdbSearchCacheReader } from './search-cache-reader';
@@ -46,6 +46,7 @@ const handlers: WorkerTaskHandlers<AppWorkerTasks> = {
     value => searchIndex.adoptCatalogList(request.key, request.timestamp, value, request.state),
   )),
   'cache.measure-held': request => Promise.resolve(measureHeldValue(request.token)),
+  'cache.read-held': request => Promise.resolve(readHeldSlice(request.token, request.start, request.count)),
   'cache.release-held': (request) => {
     releaseHeldValue(request.token);
     return Promise.resolve();

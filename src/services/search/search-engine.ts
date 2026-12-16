@@ -451,6 +451,12 @@ export class SearchSession {
   // A playlist load is running; refreshChannels() ends it once the load is done.
   private channelLoad = false;
   private pendingSources: PendingIndex | null = null;
+  private catalogPrepareTimer: ReturnType<typeof setTimeout> | null = null;
+  // The session whose catalog timed out, until its late landing rejoins the answers.
+  private catalogTimedOutSession = -1;
+  // A catalog success settle in the current session; consumed by the late branch.
+  private catalogLandedSession = -1;
+  private indexWaiters: Array<() => void> = [];
   // The worker's channels are empty until a channels-only repost lands.
   private channelRepost: { sessionId: number; done: Promise<void> } | null = null;
   private programIndexGeneration = 0;
@@ -631,6 +637,7 @@ export class SearchSession {
     if (this.disposed) return;
     const account = this.account;
     const sessionId = ++this.workerSession;
+    this.clearCatalogPrepareTimer();
     if (this.workerPrograms) {
       // They belong to the previous worker session; the page has no index yet.
       this.workerPrograms = null;
@@ -694,7 +701,7 @@ export class SearchSession {
       const settled = (indexed: boolean): void => {
         if (sessionId !== this.workerSession) return;
         this.loadingCatalog = false;
-        if (indexed) this.indexSettled(sessionId, 'catalog');
+        if (indexed) this.indexSettledCatalog(sessionId);
         else this.indexLost(sessionId, this.active ? 'rejected' : 'closed', 'catalog');
         if (this.active) this.host.catalogSettled();
         this.refreshedMeanwhile(account, seen);
@@ -705,6 +712,12 @@ export class SearchSession {
         this.indexLost(sessionId, 'error', 'catalog');
         if (this.active) this.host.catalogSettled();
       });
+    }
+    if (account && this.pendingSources?.catalog) {
+      this.catalogPrepareTimer = setTimeout(
+        () => this.onCatalogPrepareTimeout(sessionId),
+        CONFIG.SEARCH.CATALOG_PREPARE_TIMEOUT_MS,
+      );
     }
     await primary;
   }
@@ -784,6 +797,10 @@ export class SearchSession {
   }
 
   invalidateCatalog(): void {
+    this.clearCatalogPrepareTimer();
+    this.catalogTimedOutSession = -1;
+    this.catalogLandedSession = -1;
+    this.flushIndexWaiters();
     this.releaseWorkerSession();
     this.abortCatalogLoad();
     this.pendingSources = null;
@@ -830,6 +847,10 @@ export class SearchSession {
 
   deactivate(): void {
     this.isActive = false;
+    this.clearCatalogPrepareTimer();
+    this.catalogTimedOutSession = -1;
+    this.catalogLandedSession = -1;
+    this.flushIndexWaiters();
     // The catalog download stops with the session, so the worker it runs on
     // can idle out; the next open downloads it again.
     this.abortCatalogLoad();
@@ -890,6 +911,15 @@ export class SearchSession {
 
   get workerLost(): boolean {
     return this.workerIndexLost;
+  }
+
+  // Only the catalog timed out: channels and programmes still answer from
+  // the worker, so no rebuild is owed while the lists are still landing.
+  // (A catalog lost any other way keeps the rebuild that recovers its post.)
+  isCatalogOnlyLost(): boolean {
+    return this.catalogTimedOutSession === this.workerSession
+      && this.workerIndexLost && !!this.lostSources?.catalog
+      && !this.lostSources.channels && !this.lostSources.programmes;
   }
 
   // The worker's answer to `query`; the caller keeps its delivered items.
@@ -1150,7 +1180,7 @@ export class SearchSession {
       if (kinds.movies !== 'pending' && kinds.series !== 'pending') {
         this.loadingCatalog = false;
         // A list lost leaves the session to retry, while the other answers.
-        if (kinds.movies === 'ready' && kinds.series === 'ready') this.indexSettled(sessionId, 'catalog');
+        if (kinds.movies === 'ready' && kinds.series === 'ready') this.indexSettledCatalog(sessionId);
         else this.indexLost(sessionId, this.active ? 'rejected' : 'closed', 'catalog');
       }
       if (this.active) this.host.catalogSettled();
@@ -1323,11 +1353,44 @@ export class SearchSession {
 
   // The sources are settled but the worker may hold a partial index: the
   // first query after the last pending source rebuilds it whole.
+  private flushIndexWaiters(): void {
+    if (!this.indexWaiters.length) return;
+    const waiters = this.indexWaiters;
+    this.indexWaiters = [];
+    for (const waiter of waiters) waiter();
+  }
+
+  private waitForIndexSettled(current: () => boolean): Promise<void> {
+    if (!this.pendingSources) return Promise.resolve();
+    return new Promise(resolve => {
+      this.indexWaiters.push(() => { if (current()) resolve(); });
+    });
+  }
+
+  private clearCatalogPrepareTimer(): void {
+    if (this.catalogPrepareTimer !== null) {
+      clearTimeout(this.catalogPrepareTimer);
+      this.catalogPrepareTimer = null;
+    }
+  }
+
+  // A catalog download/index that takes too long must not hold the answers
+  // the channels and programmes already have: settle it as lost for now and
+  // answer without it. The load itself carries on and its results join when
+  // it lands (see indexSettled), so a slow panel still completes its sync.
+  private onCatalogPrepareTimeout(sessionId: number): void {
+    this.catalogPrepareTimer = null;
+    if (sessionId !== this.workerSession || !this.pendingSources?.catalog) return;
+    this.catalogTimedOutSession = sessionId;
+    this.indexLost(sessionId, 'timeout', 'catalog');
+  }
+
   private indexLost(sessionId: number, reason: string, ...sources: Array<keyof PendingIndex>): void {
     if (sessionId !== this.workerSession) return;
     // Leaving Search before a source landed is no failure: it is only noted.
     const report = reason === 'closed' ? log.info : log.warn;
     for (const source of sources) {
+      if (this.lostSources?.[source]) continue;
       report(
         'Search index incomplete; the next query rebuilds it',
         'event=search.index.lost',
@@ -1377,9 +1440,41 @@ export class SearchSession {
     return 'persisted';
   }
 
+  // A catalog success settle: remembers the landing so a session that timed
+  // out earlier rejoins its results when the lists finally land.
+  private indexSettledCatalog(sessionId: number): void {
+    if (sessionId === this.workerSession) this.catalogLandedSession = sessionId;
+    this.indexSettled(sessionId, 'catalog');
+  }
+
   private indexSettled(sessionId: number, ...sources: Array<keyof PendingIndex>): void {
+    if (sessionId !== this.workerSession) return;
+    if (sources.includes('catalog')) this.clearCatalogPrepareTimer();
     const pending = this.pendingSources;
-    if (!pending || sessionId !== this.workerSession) return;
+    if (!pending) {
+      // A catalog that timed out lands now: clear its lost mark and let the
+      // host re-query so its results join the ones already on screen. Only a
+      // successful settle (indexSettledCatalog) counts as landing.
+      if (sources.includes('catalog') && this.catalogLandedSession === sessionId && this.active) {
+        this.catalogLandedSession = -1;
+        this.catalogTimedOutSession = -1;
+        log.info('Late catalog landing after timeout', 'event=search.index.late', `session=${String(sessionId)}`);
+        if (this.lostSources) {
+          delete this.lostSources.catalog;
+          if (!Object.keys(this.lostSources).length) {
+            this.lostSources = null;
+            this.workerIndexLost = false;
+          }
+        }
+        this.indexChanges++;
+        this.host.indexChanged(false, true);
+      }
+      return;
+    }
+    if (sources.includes('catalog')) {
+      this.catalogLandedSession = -1;
+      this.catalogTimedOutSession = -1;
+    }
     const wasPartial = this.partialIndex();
     for (const source of sources) pending[source] = false;
     if (pending.channels) return;
@@ -1392,6 +1487,7 @@ export class SearchSession {
       return;
     }
     this.pendingSources = null;
+    this.flushIndexWaiters();
     this.logIndexReady(this.indexMode());
     if (!this.workerIndexLost) this.markWorkerIndexReady(this.account);
     if (!this.active) return;
@@ -2712,6 +2808,13 @@ export class SearchSession {
       const lists = this.indexedLists();
       const results = await this.askResultsOnce(filter, account, catalog, sessionId, signal, current);
       if (!results || sameLists(lists, this.indexedLists())) return results;
+    }
+    // Sources still landing keep changing the lists under the ask: wait for
+    // the index to settle, then answer once from the settled lists.
+    if (this.pendingSources && current()) {
+      await this.waitForIndexSettled(current);
+      if (!current()) return null;
+      return this.askResultsOnce(filter, account, catalog, sessionId, signal, current);
     }
     throw new Error('Search lists kept changing');
   }

@@ -61,7 +61,10 @@ vi.mock('../services/storage-service', () => ({
   },
 }));
 vi.mock('./toast', () => ({ showToast: vi.fn() }));
-vi.mock('../services/media-probe', () => ({ probeMedia: vi.fn() }));
+vi.mock('../services/media-probe', () => ({
+  probeMedia: vi.fn(),
+  resolveNonDolbyRendition: vi.fn(async (url: string) => url),
+}));
 vi.mock('../services/subtitle-search/subtitle-search-service', () => ({
   subtitleSearchService: { isAvailable: () => false },
 }));
@@ -82,7 +85,7 @@ import {
 import { StorageService } from '../services/storage-service';
 import { t } from '../i18n';
 import { showToast } from './toast';
-import { probeMedia } from '../services/media-probe';
+import { probeMedia, resolveNonDolbyRendition } from '../services/media-probe';
 import { CONFIG } from '../config';
 import { KeyHandler } from '../navigation/key-handler';
 import { channelKey } from '../utils/channel';
@@ -3051,6 +3054,73 @@ describe('Player live playback', () => {
       v.dispatchEvent(new Event('error'));
       expect(vodBack).toHaveBeenCalledOnce();
       expect(showToast).toHaveBeenCalledWith(t('player.unableToPlay'));
+    });
+
+    it('falls back to the catalog container when the preferred HLS rendition fails to start', async () => {
+      HTMLMediaElement.prototype.play = vi.fn().mockResolvedValue(undefined);
+      HTMLMediaElement.prototype.pause = vi.fn();
+      HTMLMediaElement.prototype.load = vi.fn();
+      vodBack.mockClear();
+      vi.mocked(showToast).mockClear();
+      const v = document.createElement('video');
+      container.appendChild(v);
+      player.init(v);
+      player.playVod({
+        kind: 'vod', accountId: 'acc1', itemId: 'm1', title: 'Movie 1', poster: '',
+        url: 'http://host/movie/m1.m3u8', fallbackUrl: 'http://host/movie/m1.mkv',
+        subtitles: [], resumeSecs: 0, onBack: vodBack,
+      });
+      await flush();
+      v.dispatchEvent(new Event('error'));
+      await flush();
+
+      expect(vodBack).not.toHaveBeenCalled();
+      expect(vi.mocked(showToast)).not.toHaveBeenCalledWith(t('player.unableToPlay'));
+      expect(current().src).toBe('http://host/movie/m1.mkv');
+    });
+
+    it('plays the non-Dolby rendition of the HLS master when one is offered', async () => {
+      vi.mocked(resolveNonDolbyRendition)
+        .mockResolvedValueOnce('http://host/movie/hdr10.m3u8');
+      HTMLMediaElement.prototype.play = vi.fn().mockResolvedValue(undefined);
+      HTMLMediaElement.prototype.pause = vi.fn();
+      HTMLMediaElement.prototype.load = vi.fn();
+      vodBack.mockClear();
+      const v = document.createElement('video');
+      container.appendChild(v);
+      player.init(v);
+      player.playVod({
+        kind: 'vod', accountId: 'acc1', itemId: 'm1', title: 'Movie 1', poster: '',
+        url: 'http://host/movie/m1.m3u8', fallbackUrl: 'http://host/movie/m1.mkv',
+        subtitles: [], resumeSecs: 0, onBack: vodBack,
+      });
+      for (let i = 0; i < 30; i++) await Promise.resolve();
+
+      expect(current().src).toBe('http://host/movie/hdr10.m3u8');
+      expect(vodBack).not.toHaveBeenCalled();
+    });
+
+    it('reloads the picked rendition instead of the master on reconnect', async () => {
+      vi.mocked(resolveNonDolbyRendition)
+        .mockResolvedValueOnce('http://host/movie/hdr10.m3u8');
+      HTMLMediaElement.prototype.play = vi.fn().mockResolvedValue(undefined);
+      HTMLMediaElement.prototype.pause = vi.fn();
+      HTMLMediaElement.prototype.load = vi.fn();
+      const v = document.createElement('video');
+      container.appendChild(v);
+      player.init(v);
+      player.playVod({
+        kind: 'vod', accountId: 'acc1', itemId: 'm1', title: 'Movie 1', poster: '',
+        url: 'http://host/movie/m1.m3u8', fallbackUrl: 'http://host/movie/m1.mkv',
+        subtitles: [], resumeSecs: 0, onBack: vodBack,
+      });
+      for (let i = 0; i < 30; i++) await Promise.resolve();
+      expect(current().src).toBe('http://host/movie/hdr10.m3u8');
+      played(current());
+      current().dispatchEvent(new Event('error'));
+      await flush();
+      await flush();
+      expect(current().src).toBe('http://host/movie/hdr10.m3u8');
     });
 
     it('reloads a played movie where it was, with backoff, until the window runs out', async () => {

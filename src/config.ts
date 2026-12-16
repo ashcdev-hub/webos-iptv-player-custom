@@ -277,6 +277,9 @@ export const CONFIG = {
     CACHE_READ_TIMEOUT_MS: 1200,
     // A whole catalog record read off the UI thread, while other results already show.
     CATALOG_READ_TIMEOUT_MS: 60_000,
+    // Latest the catalog lists may take to land during a build before search
+    // gives up on them for the session and answers from the other sources.
+    CATALOG_PREPARE_TIMEOUT_MS: 60_000,
     // Documents per index message when the page posts a source itself, one per frame.
     INDEX_CHUNK_SIZE: 2000,
     // Largest share of the free cache room one stored index may take.

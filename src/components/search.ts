@@ -595,9 +595,12 @@ export class Search {
 
   private firstResult(): HTMLElement | null {
     // Enter from the box opens results; the AI search, which spends a
-    // request, takes the focus only when there are none.
-    return this.container.querySelector<HTMLElement>('.search-results [data-focusable]:not([data-search-ask])')
-      ?? this.container.querySelector<HTMLElement>('.search-results [data-search-ask]');
+    // request, takes the focus only when there are none — and not while the
+    // index is still building toward results worth landing on.
+    const ask = this.askShownFor(this.query) || !this.engine.pendingIndex
+      ? this.container.querySelector<HTMLElement>('.search-results [data-search-ask]')
+      : null;
+    return this.container.querySelector<HTMLElement>('.search-results [data-focusable]:not([data-search-ask])') ?? ask;
   }
 
   /** Move focus into the first result (called when the tab bar's search box
@@ -926,7 +929,7 @@ export class Search {
     let retryPending = false;
     const lists = engine.indexedLists();
     try {
-      if (engine.workerLost && !partial) {
+      if (engine.workerLost && !partial && !engine.isCatalogOnlyLost()) {
         recoveryAttempted = true;
         retryPending = engine.recoveryRetryPending(sessionId);
         if (!retryPending) response = await engine.recoverWorkerQuery(sessionId, query, 'lost');
@@ -1282,10 +1285,11 @@ export class Search {
       return this.sectionOrder.map(key => sections[key]);
     };
     const askShown = this.askShownFor(q);
-    const settled = !this.engine.pendingIndex && !this.queryPending && !this.engine.channelsArriving();
+    // Offered even while the index is still building: the ask runs on the
+    // page's own lists then, and its results refresh as the lists settle.
     // Kept up while the results it replaced or restored load, so its focus holds.
     const askHeld = this.ask.phase !== 'idle' || this.askUsedFor === q;
-    const askBar = q && (askShown || ((settled || askHeld) && this.askOffered(q)))
+    const askBar = q && (!this.queryPending || askHeld) && (askShown || this.askOffered())
       ? this.askBar(q)
       : '';
     const resultsBody = !q
@@ -1474,12 +1478,9 @@ export class Search {
     return this.ask.phase === 'shown' && this.ask.query === query.trim();
   }
 
-  // Offered for every settled query, and kept for one the AI already searched.
-  private askOffered(query: string): boolean {
-    if (!LlmService.isReady(SEARCH_ASK_FEATURE)) return false;
-    // A query the AI already searched keeps its button while the index rebuilds.
-    if (this.ask.phase !== 'idle' || this.askUsedFor === query) return true;
-    return !this.engine.pendingIndex;
+  // Offered for every query once the AI is ready, index pending or not.
+  private askOffered(): boolean {
+    return LlmService.isReady(SEARCH_ASK_FEATURE);
   }
 
   // A compact action at the right of the results' first line: beside the first

@@ -198,17 +198,50 @@ export function simpleUrlPathname(url: string): string | undefined {
   return path;
 }
 
+export interface XtreamVodUrls {
+  url: string;
+  fallbackUrl?: string;
+}
+
+function vodUrls(
+  c: XtreamCredentials,
+  path: 'movie' | 'series',
+  id: string,
+  ext: string,
+  preferHls: boolean,
+): XtreamVodUrls {
+  const base = normalizeXtreamBaseUrl(c.baseUrl);
+  const at = (extension: string) =>
+    `${base}/${path}/${encodeURIComponent(c.username)}/${encodeURIComponent(c.password)}/${id}.${extension}`;
+  // Panels serve an HLS rendition for .m3u8 requests; the catalog container
+  // stays as the fallback when the preferred rendition fails to start.
+  if (preferHls && ext.toLowerCase() !== 'm3u8') {
+    return { url: at('m3u8'), fallbackUrl: at(ext) };
+  }
+  return { url: at(ext) };
+}
+
 /** VOD (movie) stream URL: `{base}/movie/{user}/{pass}/{streamId}.{ext}`.
  *  Played by the native pipeline; container_extension comes from the catalog. */
 export function xtreamVodUrl(c: XtreamCredentials, streamId: string, ext: string): string {
-  const base = normalizeXtreamBaseUrl(c.baseUrl);
-  return `${base}/movie/${encodeURIComponent(c.username)}/${encodeURIComponent(c.password)}/${streamId}.${ext}`;
+  return vodUrls(c, 'movie', streamId, ext, false).url;
+}
+
+export function xtreamVodUrls(
+  c: XtreamCredentials, streamId: string, ext: string, preferHls: boolean,
+): XtreamVodUrls {
+  return vodUrls(c, 'movie', streamId, ext, preferHls);
 }
 
 /** Series episode stream URL: `{base}/series/{user}/{pass}/{episodeId}.{ext}`. */
 export function xtreamEpisodeUrl(c: XtreamCredentials, episodeId: string, ext: string): string {
-  const base = normalizeXtreamBaseUrl(c.baseUrl);
-  return `${base}/series/${encodeURIComponent(c.username)}/${encodeURIComponent(c.password)}/${episodeId}.${ext}`;
+  return vodUrls(c, 'series', episodeId, ext, false).url;
+}
+
+export function xtreamEpisodeUrls(
+  c: XtreamCredentials, episodeId: string, ext: string, preferHls: boolean,
+): XtreamVodUrls {
+  return vodUrls(c, 'series', episodeId, ext, preferHls);
 }
 
 /** Xtream archive URL template. Duration is in minutes; start is provider-local

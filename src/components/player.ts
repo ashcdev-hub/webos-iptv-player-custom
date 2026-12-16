@@ -70,7 +70,7 @@ import { VodReconnect, type VodOutage } from './vod-reconnect';
 import { reconnectDelayMs } from './reconnect-backoff';
 import { InputMode } from '../navigation/input-mode';
 import { KeyHandler } from '../navigation/key-handler';
-import { probeMedia } from '../services/media-probe';
+import { probeMedia, resolveNonDolbyRendition } from '../services/media-probe';
 import { ChannelHealthService } from '../services/channel-health';
 import { createLogger } from '../utils/logger';
 import { t } from '../i18n';
@@ -1367,7 +1367,8 @@ export class Player {
     this.pendingSeekTarget = null;
     this.osd.clearFailedIcons();
     this.videoEl.classList.add('active');
-    this.loadStream(v.url, null, { direct: true });
+    if (v.fallbackUrl) void this.loadPreferredVod(v, this.playbackGeneration);
+    else this.loadStream(v.url, null, { direct: true });
     // A reconnect the app was hidden for continues its outage.
     if (outage) {
       this.channelPlayed = true;
@@ -1378,7 +1379,7 @@ export class Player {
     // expose them on webOS. Fires once, off the playback path; re-renders the OSD
     // when it resolves. Guarded so a stale probe can't clobber a newer VOD.
     this.vodInfo = null;
-    void probeMedia(v.url, `${v.accountId}|media_probe|${v.kind}|${v.itemId}`).then((info) => {
+    void probeMedia(v.fallbackUrl ?? v.url, `${v.accountId}|media_probe|${v.kind}|${v.itemId}`).then((info) => {
       if (this.vod !== v || !info) return;
       this.vodInfo = info;
       if (this.osd.isVisible()) this.osd.render();
@@ -1404,7 +1405,7 @@ export class Player {
     }
     StorageService.setResume({
       accountId: v.accountId, kind: v.kind, itemId: v.itemId,
-      name: v.title, poster: v.poster, ext: extFromUrl(v.url),
+      name: v.title, poster: v.poster, ext: extFromUrl(v.fallbackUrl || v.url),
       position,
       duration: dur,
       updatedAt: Date.now(),
@@ -1991,8 +1992,12 @@ export class Player {
     }
     this.cancelLiveHistoryTimer();
     if (this.vod) {
-      if (this.retryVod(this.vod)) return;
       const v = this.vod;
+      // A rendition that never played will not heal on a reconnect loop:
+      // the container is the better next try, ahead of the retry window.
+      if (!this.channelPlayed && this.fallbackToContainer(v)) return;
+      if (this.retryVod(v)) return;
+      if (this.fallbackToContainer(v)) return;
       this.vod = null;            // so stop() won't overwrite/wipe the resume point on error
       log.warn('VOD playback error', 'event=playback.vod.error',
         this.playbackLabel(), v.title);
@@ -3437,6 +3442,34 @@ export class Player {
     else this.reloadCurrentStream(false);
   }
 
+  // With the HLS preference on, the master may offer both a Dolby Vision
+  // rendition (which this pipeline can misread as wrong colors) and an HDR10
+  // one; play the HDR10 rendition when there is one, the master otherwise.
+  private async loadPreferredVod(v: VodPlayback, generation: number): Promise<void> {
+    const src = await resolveNonDolbyRendition(v.url);
+    if (generation !== this.playbackGeneration || this.vod !== v) return;
+    if (src !== v.url) {
+      v.renditionUrl = src;
+      log.info('Playing the non-Dolby rendition', 'event=playback.vod.rendition',
+        this.playbackLabel(), v.title);
+    }
+    this.loadStream(src, null, { direct: true });
+  }
+
+  private fallbackToContainer(v: VodPlayback): boolean {
+    if (!v.fallbackUrl) return false;
+    const fallback: VodPlayback = { ...v, url: v.fallbackUrl, fallbackUrl: undefined, renditionUrl: undefined };
+    this.vod = fallback;
+    log.warn('VOD HLS rendition failed; falling back to the catalog container',
+      'event=playback.vod.hls_fallback', this.playbackLabel(), v.title);
+    this.holdVodPosition();
+    this.recreateVideoEl();
+    this.videoEl?.classList.add('active');
+    this.loadStream(fallback.url, null, { direct: true });
+    this.tracks.attachVod(fallback);
+    return true;
+  }
+
   private reloadVod(v: VodPlayback, retry = false): void {
     // A quality pick mid-reconnect replaces the pending retry and stays one.
     const reload = retry || this.vodRetry.inOutage || this.vodRetry.waitsForPlay;
@@ -3449,7 +3482,7 @@ export class Player {
     this.pendingSeekTarget = null;
     this.recreateVideoEl();
     this.videoEl?.classList.add('active');
-    this.loadStream(v.url, null, reload ? { direct: true, reload } : { direct: true });
+    this.loadStream(v.renditionUrl || v.url, null, reload ? { direct: true, reload } : { direct: true });
     this.tracks.attachVod(v);
   }
 

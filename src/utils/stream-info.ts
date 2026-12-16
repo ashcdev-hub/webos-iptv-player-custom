@@ -140,6 +140,57 @@ export function pickVariant(variants: StreamVariant[], width: number, height: nu
   return variants.find(v => v.width === width && v.height === height) || null;
 }
 
+const DOLBY_VISION_FOURCC = new Set(['dvh1', 'dvhe', 'dvav', 'dva1', 'dvc1', 'dav1']);
+
+// The URI of the best non-Dolby-Vision variant in an HLS master: highest
+// resolution, PQ ahead of SDR at the same size, then bandwidth. Null when
+// the manifest is a media playlist, carries no Dolby Vision variant to
+// substitute away from, or every variant carries Dolby Vision.
+export function pickNonDolbyVariantUri(manifest: string, masterUrl: string): string | null {
+  const lines = manifest.split(/\r?\n/);
+  interface Candidate { uri: string; height: number; pq: boolean; bandwidth: number; coded: boolean }
+  const candidates: Candidate[] = [];
+  let sawDolby = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
+    const cod = line.match(/CODECS="([^"]*)"/i);
+    const tokens = cod ? cod[1].split(',').map(tok => tok.trim()) : [];
+    if (tokens.some(tok => DOLBY_VISION_FOURCC.has(fourcc(tok)))) {
+      sawDolby = true;
+      continue;
+    }
+    const uriLine = lines.slice(i + 1).find(l => l.trim() && !l.startsWith('#'));
+    if (!uriLine) continue;
+    const res = line.match(/RESOLUTION=(\d+)x(\d+)/i);
+    const height = res ? parseInt(res[2], 10) : 0;
+    const range = line.match(/VIDEO-RANGE=([A-Za-z]+)/i);
+    const pq = !!range && range[1].toUpperCase() === 'PQ';
+    const bw = line.match(/[:,]BANDWIDTH=(\d+)/i);
+    const bandwidth = bw ? parseInt(bw[1], 10) : 0;
+    candidates.push({
+      uri: uriLine.trim(), height, pq, bandwidth,
+      coded: tokens.some(tok => classify(tok) === 'video'),
+    });
+  }
+  if (!sawDolby) return null;
+  let best: Candidate | null = null;
+  for (const candidate of candidates) {
+    if (!candidate.coded) continue;
+    const better = !best
+      || candidate.height > best.height
+      || (candidate.height === best.height
+        && ((candidate.pq && !best.pq) || (candidate.pq === best.pq && candidate.bandwidth > best.bandwidth)));
+    if (better) best = candidate;
+  }
+  if (!best) return null;
+  try {
+    return new URL(best.uri, masterUrl).href;
+  } catch {
+    return best.uri;
+  }
+}
+
 // Friendly name from a CODECS token; '' for empty/unknown (caller omits it).
 export function codecName(codec: string): string {
   return CODECS[fourcc(codec)]?.name ?? '';

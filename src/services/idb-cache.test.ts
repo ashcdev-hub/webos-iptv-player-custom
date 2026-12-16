@@ -1528,6 +1528,15 @@ describe('idb-cache', () => {
       warn.mockRestore();
     });
 
+    it('refuses to store a detached stand-in when the worker write fails', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const stand: never[] = [];
+      holdInWorker(stand, () => 'failed', true);
+      expect(await setCachedCatalog('x1|standfail', stand, null)).toBeNull();
+      expect(await getCachedCatalog('x1|standfail')).toBeNull();
+      warn.mockRestore();
+    });
+
     it('prunes and retries when the worker write runs out of quota', async () => {
       const items = list();
       let answers = 0;

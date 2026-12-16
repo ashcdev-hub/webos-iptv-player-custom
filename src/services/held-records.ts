@@ -20,6 +20,10 @@ export interface HeldWriteRequest {
 export type HeldWriteResult = 'written' | 'missing' | 'quota_exceeded' | 'failed';
 
 export interface HeldRecord {
+  /** The worker token holding the value, when the worker sent it along. */
+  token?: string;
+  /** One slice of the held list, for callers that need the items on this side. */
+  read?(start: number, count: number): Promise<{ items: unknown[]; total: number } | null>;
   /** `serializedBytes` of the held value, when the worker sent it along. */
   bytes?: number;
   /** Asks the worker for `bytes` it left out; null once the value is gone. */
@@ -63,6 +67,8 @@ const standIns = new WeakSet<object>();
 // Release runs once, and only from the record still held for the value.
 export function holdRecord(value: object, record: HeldRecord): void {
   const entry: HeldRecord = {
+    ...(record.token !== undefined ? { token: record.token } : {}),
+    ...(record.read ? { read: (start, count) => record.read!(start, count) } : {}),
     ...(record.bytes !== undefined ? { bytes: record.bytes } : {}),
     ...(record.measure ? { measure: () => record.measure!() } : {}),
     ...(record.detached ? { detached: true } : {}),

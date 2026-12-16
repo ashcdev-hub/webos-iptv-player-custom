@@ -93,6 +93,7 @@ const {
     generation: 0,
     restart: (): void => undefined,
     terminate: (): void => undefined,
+    terminateAppWorker: vi.fn(),
   },
   cacheMock: {
     records: new Map<string, Record<string, unknown>>(),
@@ -171,6 +172,10 @@ vi.mock('../workers/app-worker-client', async () => {
     runAppWorkerTask: workerMock.run,
     retainAppWorker: workerMock.retain,
     appWorkerGeneration: () => workerMock.running ? workerMock.generation : null,
+    terminateAppWorker: (reason?: string) => {
+      workerMock.terminateAppWorker(reason);
+      workerMock.terminate();
+    },
   };
 });
 
@@ -1014,6 +1019,29 @@ describe('Search', () => {
     await view.setQuery('alpha');
     expect(diagEvents(info, 'search.index.ready')).toEqual([expect.stringContaining('mode=reused')]);
     info.mockRestore();
+  });
+
+  it('answers from channels while the catalog lands late, then joins its results', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    playlistMock.channels = [chan('Alpha One')];
+    let releaseVod!: (movies: unknown[]) => void;
+    catalogMock.loadAllVodStreams.mockReturnValue(new Promise(resolve => { releaseVod = resolve; }));
+    catalogMock.loadAllSeries.mockResolvedValue([]);
+    const view = mkSearch(mkHandlers());
+    await view.open(account);
+    await view.setQuery('alpha');
+    await vi.waitFor(() => expect(container.textContent).toContain('Alpha One'));
+    expect((engineOf(view) as { pendingIndex: unknown }).pendingIndex).not.toBeNull();
+
+    await vi.advanceTimersByTimeAsync(CONFIG.SEARCH.CATALOG_PREPARE_TIMEOUT_MS);
+    expect((engineOf(view) as { pendingIndex: unknown }).pendingIndex).toBeNull();
+    expect(workerMock.terminateAppWorker).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Alpha One');
+
+    releaseVod([vod('10', 'Alpha Movie')]);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(container.textContent).toContain('Alpha Movie'), { timeout: 10000 });
   });
 
   it('does not hold a new session\'s query behind the last session\'s channel repost', async () => {
@@ -4441,6 +4469,24 @@ describe('Search AI search', () => {
     llmMock.isReady.mockReturnValue(false);
     await view.setQuery('alpha bravo');
     expect(askButton()).toBeNull();
+  });
+
+  it('offers AI search while the index is still building', async () => {
+    playlistMock.channels = [chan('Alpha')];
+    llmMock.isReady.mockImplementation((feature?: string) => feature === 'search-ask');
+    const hold = holdWorkerTask((task, payload) => task === 'search.index' && payload.chunk?.source === 'channels');
+    onTestFinished(() => { hold.release(); hold.restore(); });
+    const view = mkSearch(mkHandlers());
+    const opened = view.open(null);
+    await vi.waitFor(() => expect(hold.held).toBe(true));
+
+    await view.setQuery('zulu');
+    expect(container.textContent).toContain('Preparing search');
+    expect(askButton()).not.toBeNull();
+    expect(askButton()?.textContent).toContain('zulu');
+
+    hold.release();
+    await opened;
   });
 
   for (const workerLost of [false, true]) {

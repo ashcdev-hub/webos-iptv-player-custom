@@ -2096,4 +2096,24 @@ describe('xtream-catalog one-request catalog', () => {
     expect(await loadAllSeries(account)).toEqual([{ accountId: 'x1', seriesId: 's1', categoryId: '1' }]);
     expect(clientMock.getSeries).not.toHaveBeenCalled();
   });
+
+  it('materializes a worker-held whole catalog for page callers', async () => {
+    clientMock.getSeriesCategories.mockResolvedValue([{ id: '1', name: 'Cat A' }]);
+    const items = [
+      { accountId: 'x1', seriesId: 's1', categoryId: '1' },
+      { accountId: 'x1', seriesId: 's2', categoryId: '1' },
+      { accountId: 'x1', seriesId: 's3', categoryId: '1' },
+    ];
+    const stand: never[] = [];
+    const release = vi.fn();
+    holdRecord(stand, {
+      detached: true,
+      read: async (start, count) => ({ items: items.slice(start, start + count), total: items.length }),
+      write: async () => 'written',
+      release,
+    });
+    clientMock.getAllSeries.mockResolvedValue({ data: stand, count: items.length, unchanged: false });
+    expect(await loadAllSeries(account)).toEqual(items);
+    expect(release).toHaveBeenCalled();
+  });
 });

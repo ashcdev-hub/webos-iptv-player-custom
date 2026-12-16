@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { holdBatches, holdEpg, holdValue, measureHeldValue, writeHeldValue } from './held-values';
+import { holdBatches, holdEpg, holdValue, measureHeldValue, readHeldSlice, writeHeldValue } from './held-values';
 import { serializedBytes } from '../utils/serialized-bytes';
 import { SearchCacheError, type CacheWrite } from './search-cache-reader';
 
@@ -80,6 +80,14 @@ describe('held values', () => {
     expect(build).toHaveBeenCalledTimes(1);
     for (const token of guides.slice(1)) expect((await written(token)).result).toBe('written');
     for (const token of lists) expect((await written(token)).result).toBe('written');
+  });
+
+  it('reads slices of a held list', () => {
+    const token = holdValue(['a', 'b', 'c']);
+    expect(readHeldSlice(token, 1, 2)).toEqual({ items: ['b', 'c'], total: 3 });
+    expect(readHeldSlice(token, 3, 2)).toEqual({ items: [], total: 3 });
+    expect(readHeldSlice('gone', 0, 2)).toBeNull();
+    expect(readHeldSlice(holdValue({ a: 1 }), 0, 2)).toBeNull();
   });
 
   it('lets an unclaimed value go after two minutes', async () => {

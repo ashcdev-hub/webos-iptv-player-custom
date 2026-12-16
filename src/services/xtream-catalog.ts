@@ -1103,7 +1103,26 @@ async function fetchCatalogInOneRequest<T extends { categoryId: string }>(
       return null;
     }
     const list: WholeList<T> = whole.ok ? whole.list : { data: [], count: 0 };
-    const rawResult = list.data ?? [];
+    let rawResult = list.data ?? [];
+    // A list the worker kept arrives as an empty stand-in: read its items
+    // back in slices so page-side callers get the list itself, not the stand-in.
+    const held = heldRecord(rawResult);
+    if (held?.read) {
+      const items: T[] = [];
+      let total = list.count;
+      try {
+        for (let start = 0; start < total; start += 2000) {
+          const slice = await held.read(start, 2000);
+          if (!slice) return null;
+          items.push(...slice.items as T[]);
+          total = slice.total;
+          ensureCatalogActive(generation, signal);
+        }
+      } finally {
+        held.release();
+      }
+      rawResult = items;
+    }
     // A panel that answers unfiltered (or unknown categories kept) can still
     // carry excluded titles; the filter owns what the catalog contains.
     const result = categoryFilter

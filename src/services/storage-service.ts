@@ -1113,6 +1113,13 @@ export const StorageService = {
     set('auto_play', val);
   },
 
+  getVodPreferHls(): boolean {
+    return get<boolean>('vod_prefer_hls', false);
+  },
+  setVodPreferHls(val: boolean): void {
+    set('vod_prefer_hls', val);
+  },
+
   getLivePreview(): boolean {
     return get<unknown>('live_preview', false) === true;
   },

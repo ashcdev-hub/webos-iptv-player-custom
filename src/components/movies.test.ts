@@ -9,10 +9,11 @@ const { catalogMock, storageMock, watchlistState, toastMock } = vi.hoisted(() =>
     marks: {} as Record<string, { watched?: boolean; hidden?: boolean }>,
   };
   return {
-    catalogMock: { loadVodCategories: vi.fn(), loadVodStreams: vi.fn(), loadVodInfo: vi.fn() },
+    catalogMock: { loadVodCategories: vi.fn(), loadVodStreams: vi.fn(), loadVodInfo: vi.fn(), loadAllVodStreams: vi.fn() },
     watchlistState,
     storageMock: {
       getLlmConfig: vi.fn(() => ({ baseUrl: 'http://host/v1', model: 'm1' })),
+      getVodPreferHls: vi.fn(() => false),
       getCatalogSort: vi.fn((): CatalogSortPreference => ({ by: 'default', direction: 'asc' })),
       setCatalogSort: vi.fn((_kind: 'vod' | 'series', _sort: CatalogSortPreference) => true),
       getResumeList: vi.fn(() => [] as unknown[]),
@@ -479,7 +480,7 @@ describe('Movies browse + grid', () => {
       const rows = Array.from(browse().querySelector('.catalog-rails-body')!.children);
       expect(rows.map(row => row.classList.contains('catalog-sort') ? 'sort'
         : row.classList.contains('catalog-entry-row') ? 'entry' : row.getAttribute('data-rail-key')))
-        .toEqual(['entry', 'continue', 'watchlist', 'sort', 'cat:1']);
+        .toEqual(['entry', 'entry', 'continue', 'watchlist', 'sort', 'cat:1']);
       const special = () => ['continue', 'watchlist'].map(key =>
         browse().querySelector(`[data-rail-key="${key}"]`)!.textContent);
       const before = special();
@@ -1199,9 +1200,10 @@ describe('Movies browse + grid', () => {
     it('sets All Categories in its own row above the sort row, and opens the first category on its sidebar row', async () => {
       const view = await twoCategories();
       const rows = Array.from(container.querySelector('.catalog-rails-body')!.children);
-      expect(rows[0].classList.contains('catalog-entry-row')).toBe(true);
-      expect(rows[0].contains(button())).toBe(true);
-      expect(rows[1].classList.contains('catalog-sort')).toBe(true);
+      expect(rows[0].classList.contains('catalog-browse-search-row')).toBe(true);
+      expect(rows[1].classList.contains('catalog-entry-row')).toBe(true);
+      expect(rows[1].contains(button())).toBe(true);
+      expect(rows[2].classList.contains('catalog-sort')).toBe(true);
       expect(button().querySelector('.catalog-all-categories-count')?.textContent).toBe('2');
       hover(button());
       view.handleAction('select');
@@ -1216,10 +1218,36 @@ describe('Movies browse + grid', () => {
       ]);
       await twoCategories();
       const rows = Array.from(container.querySelector('.catalog-rails-body')!.children);
-      expect(rows[0].classList.contains('catalog-entry-row')).toBe(true);
-      expect(rows[0].contains(button())).toBe(true);
-      expect(rows[1].getAttribute('data-rail-key')).toBe('continue');
+      expect(rows[1].classList.contains('catalog-entry-row')).toBe(true);
+      expect(rows[1].contains(button())).toBe(true);
+      expect(rows[2].getAttribute('data-rail-key')).toBe('continue');
       expect(container.querySelector('.catalog-sort [data-all-categories]')).toBeNull();
+    });
+
+    it('searches all movies from the browse search box across categories', async () => {
+      catalogMock.loadAllVodStreams.mockResolvedValue([
+        vod('10', 'Alpha Movie', '1'),
+        vod('11', 'Blade Movie', '2'),
+      ]);
+      await twoCategories();
+      const input = container.querySelector<HTMLInputElement>('.catalog-browse-search-input')!;
+      expect(input).not.toBeNull();
+      expect(input.placeholder).toBe('Search all movies');
+
+      vi.useFakeTimers();
+      try {
+        input.value = 'blade';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        vi.advanceTimersByTime(300);
+      } finally {
+        vi.useRealTimers();
+      }
+      await vi.waitFor(() => expect(container.textContent).toContain('Blade Movie'));
+      const railNames = Array.from(
+        container.querySelectorAll<HTMLElement>('[data-rail-key^="cat:"] .catalog-tile-name'),
+      ).map(el => el.textContent);
+      expect(railNames).toEqual(['Blade Movie']);
+      expect(catalogMock.loadAllVodStreams).toHaveBeenCalledTimes(1);
     });
 
     it('stops Up on a rail\'s See all and passes it going Down from the rail above', async () => {

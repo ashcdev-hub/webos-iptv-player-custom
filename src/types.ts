@@ -742,6 +742,10 @@ export interface RecentlyWatchedLiveEntry {
 
 export interface VodQueueItem {
   url: string;
+  /** Catalog-container URL to fall back to when the preferred rendition fails to start. */
+  fallbackUrl?: string;
+  /** The rendition URL resolved at playback start (kept across reloads). */
+  renditionUrl?: string;
   title: string;
   poster: string;
   accountId: string;

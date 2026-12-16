@@ -2,9 +2,12 @@ import { parseMp4Info } from '../parsers/mp4-info';
 import { parseMkvInfo } from '../parsers/mkv-info';
 import { extFromUrl } from '../utils/url';
 import { getCachedCatalog, setCachedCatalog } from './idb-cache';
-import type { MediaInfo } from '../utils/stream-info';
+import { pickNonDolbyVariantUri, type MediaInfo } from '../utils/stream-info';
 import { createLogger } from '../utils/logger';
 import { FetchSession } from '../utils/fetch-session';
+import { fetchLimitedText } from '../utils/fetch-helper';
+import { fetchManifestViaService } from './manifest-service';
+import { CONFIG } from '../config';
 
 const log = createLogger('MediaProbe');
 
@@ -94,5 +97,49 @@ export async function probeMedia(url: string, cacheKey: string): Promise<MediaIn
   } catch (err) {
     log.warn('probe failed:', err);
     return null;
+  }
+}
+
+const RENDITION_CACHE_MS = 5 * 60 * 1000;
+const renditionCache = new Map<string, { url: string; at: number }>();
+
+// The non-Dolby rendition of an HLS master, or the URL itself when the
+// provider offers none (or the master cannot be read). Direct fetch first
+// (bounded, playlist-shaped only); the bundled service second, for panels
+// that refuse page fetches, resolving variants against its final URL.
+export async function resolveNonDolbyRendition(url: string): Promise<string> {
+  const cached = renditionCache.get(url);
+  if (cached && Date.now() - cached.at < RENDITION_CACHE_MS) return cached.url;
+  renditionCache.delete(url);
+  try {
+    let text: string | null = null;
+    let base = url;
+    try {
+      text = await fetchLimitedText(url, 2 * 1024 * 1024, 8000, undefined, '#EXTM3U');
+    } catch {
+      const viaService = await fetchManifestViaService(url, {}, {
+        maxBytes: 2 * 1024 * 1024,
+        timeoutMs: CONFIG.PLAYER.MANIFEST_TIMEOUT,
+        graceMs: CONFIG.PLAYER.MANIFEST_SERVICE_GRACE_MS,
+      });
+      if (viaService.ok) {
+        text = viaService.text;
+        base = viaService.url;
+      } else {
+        log.warn('HLS rendition lookup failed', 'event=playback.vod.rendition_failed',
+          `reason=${viaService.reason}`);
+      }
+    }
+    const resolved = (text && pickNonDolbyVariantUri(text, base)) || url;
+    if (text) {
+      if (renditionCache.size >= 100) {
+        const oldest = renditionCache.keys().next().value;
+        if (oldest !== undefined) renditionCache.delete(oldest);
+      }
+      renditionCache.set(url, { url: resolved, at: Date.now() });
+    }
+    return resolved;
+  } catch {
+    return url;
   }
 }

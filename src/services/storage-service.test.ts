@@ -283,6 +283,12 @@ describe('StorageService', () => {
     expect(localStorage.getItem('iptv_live_preview')).toBe('false');
     expect(StorageService.getLivePreview()).toBe(false);
     expect(StorageService.getAutoPlay()).toBe(false);
+
+    StorageService.setVodPreferHls(true);
+    expect(localStorage.getItem('iptv_vod_prefer_hls')).toBe('true');
+    expect(StorageService.getVodPreferHls()).toBe(true);
+    StorageService.setVodPreferHls(false);
+    expect(StorageService.getVodPreferHls()).toBe(false);
   });
 
   it.each(['null', '"true"', '1', '{}', 'invalid'])(

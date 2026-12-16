@@ -4,8 +4,8 @@ import { html, raw, Safe } from '../utils/dom';
 import { morph } from '../utils/morph';
 import { runtimeMinutes } from '../utils/time';
 import { StorageService } from '../services/storage-service';
-import { loadVodCategories, loadVodStreams, loadVodInfo } from '../services/xtream-catalog';
-import { xtreamVodUrl } from '../utils/xtream-url';
+import { loadVodCategories, loadVodStreams, loadVodInfo, loadAllVodStreams } from '../services/xtream-catalog';
+import { xtreamVodUrls } from '../utils/xtream-url';
 import { CatalogView, type CollectionKind, type CollectionEntry, type TranslationTarget } from './catalog-view';
 import { programDescription, programView, ProgramTranslation, type TranslationSource } from './program-translation';
 import type { ProgramText } from '../services/epg-translation';
@@ -23,6 +23,8 @@ export class Movies extends CatalogView<VodCategory, VodItem> {
   protected scopeName(): 'movies' { return 'movies'; }
   protected get emptyMessage(): string { return t('catalog.noMovies'); }
   protected get gridEmptyMessage(): string { return t('catalog.noMoviesCategory'); }
+  protected override get allSearchPlaceholderKey(): 'catalog.searchAllMovies' { return 'catalog.searchAllMovies'; }
+  protected override loadAllItemsSource() { return loadAllVodStreams; }
   protected itemCount(count: number): string { return tp('catalog.movieCount', count); }
 
   private currentVod: VodItem | null = null;
@@ -239,8 +241,10 @@ export class Movies extends CatalogView<VodCategory, VodItem> {
     if (!vod || !a) return;
     const saved = StorageService.getResume(a.id, 'vod', vod.streamId);
     ProgramTranslation.release(this);
+    const urls = this.vodUrls(vod);
     this.handlers.onPlayVod({
-      url: this.vodUrl(vod),
+      url: urls.url,
+      ...(urls.fallbackUrl ? { fallbackUrl: urls.fallbackUrl } : {}),
       title: vod.name,
       poster: this.currentInfo?.poster || vod.poster,
       accountId: a.id,
@@ -264,8 +268,10 @@ export class Movies extends CatalogView<VodCategory, VodItem> {
     if (index < 0) return [];
     return entries.slice(index + 1).map((entry) => {
       const vod = this.watchlistEntryToVod(entry);
+      const urls = this.vodUrls(vod);
       return {
-        url: this.vodUrl(vod),
+        url: urls.url,
+        ...(urls.fallbackUrl ? { fallbackUrl: urls.fallbackUrl } : {}),
         title: vod.name,
         poster: vod.poster,
         accountId: vod.accountId,
@@ -277,12 +283,13 @@ export class Movies extends CatalogView<VodCategory, VodItem> {
     });
   }
 
-  private vodUrl(vod: VodItem): string {
+  private vodUrls(vod: VodItem) {
     const a = this.account!;
-    return xtreamVodUrl(
+    return xtreamVodUrls(
       { baseUrl: a.url, username: a.xtream!.username, password: a.xtream!.password },
       vod.streamId,
       vod.containerExtension || 'mp4',
+      StorageService.getVodPreferHls(),
     );
   }
 

@@ -6,8 +6,10 @@ import type { MediaInfo } from '../utils/stream-info';
 vi.mock('../parsers/mp4-info', () => ({ parseMp4Info: vi.fn() }));
 vi.mock('../parsers/mkv-info', () => ({ parseMkvInfo: vi.fn() }));
 vi.mock('./idb-cache', () => ({ getCachedCatalog: vi.fn(), setCachedCatalog: vi.fn() }));
+vi.mock('./manifest-service', () => ({ fetchManifestViaService: vi.fn() }));
 
-import { probeMedia, FRONT_BYTES, TAIL_BYTES, PROBE_TIMEOUT } from './media-probe';
+import { probeMedia, resolveNonDolbyRendition, FRONT_BYTES, TAIL_BYTES, PROBE_TIMEOUT } from './media-probe';
+import { fetchManifestViaService } from './manifest-service';
 import { parseMp4Info } from '../parsers/mp4-info';
 import { parseMkvInfo } from '../parsers/mkv-info';
 import { getCachedCatalog, setCachedCatalog } from './idb-cache';
@@ -16,6 +18,7 @@ const mp4 = vi.mocked(parseMp4Info);
 const mkv = vi.mocked(parseMkvInfo);
 const getCache = vi.mocked(getCachedCatalog);
 const setCache = vi.mocked(setCachedCatalog);
+const serviceFetch = vi.mocked(fetchManifestViaService);
 
 const INFO: MediaInfo = { videoCodec: 'avc1', audioCodec: 'mp4a', width: 1920, height: 1080, fps: 24, hdr: '' };
 
@@ -178,5 +181,70 @@ describe('probeMedia', () => {
     void probeMedia('http://host/movie/10.mp4', 'k').then(info => { result = info; });
     await vi.advanceTimersByTimeAsync(PROBE_TIMEOUT + 10);
     expect(result).toBeNull();
+  });
+});
+
+describe('resolveNonDolbyRendition', () => {
+  const master = [
+    '#EXTM3U',
+    '#EXT-X-STREAM-INF:BANDWIDTH=20000000,RESOLUTION=3840x2160,CODECS="dvh1.05.06,ec-3",VIDEO-RANGE=PQ',
+    'dv.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=18000000,RESOLUTION=3840x2160,CODECS="hvc1.2.4.L153.B0,ec-3",VIDEO-RANGE=PQ',
+    'hdr10.m3u8',
+    '',
+  ].join('\n');
+  const manifestResponse = () => {
+    const bytes = new TextEncoder().encode(master);
+    return { ...streamResponse(bytes, bytes.length, 200).response, ok: true, headers: new Headers() };
+  };
+
+  it('returns the HDR10 rendition from a direct fetch', async () => {
+    fetchMock.mockResolvedValue(manifestResponse());
+    expect(await resolveNonDolbyRendition('http://host/movie/m1.m3u8'))
+      .toBe('http://host/movie/hdr10.m3u8');
+    expect(serviceFetch).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the bundled service when the direct fetch fails', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    serviceFetch.mockResolvedValue({ ok: true, status: 200, url: 'http://host/movie/m1b.m3u8', text: master });
+    expect(await resolveNonDolbyRendition('http://host/movie/m1b.m3u8'))
+      .toBe('http://host/movie/hdr10.m3u8');
+  });
+
+  it('returns the URL itself when neither fetch yields a rendition', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    serviceFetch.mockResolvedValue({ ok: false, reason: 'unavailable' });
+    expect(await resolveNonDolbyRendition('http://host/movie/m1c.m3u8'))
+      .toBe('http://host/movie/m1c.m3u8');
+  });
+
+  it('resolves variants against the service fetch final URL after a redirect', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    serviceFetch.mockResolvedValue({ ok: true, status: 200, url: 'http://cdn-host/master.m3u8', text: master });
+    expect(await resolveNonDolbyRendition('http://host/movie/m2.m3u8'))
+      .toBe('http://cdn-host/hdr10.m3u8');
+  });
+
+  it('caches the resolution per master URL', async () => {
+    fetchMock.mockResolvedValue(manifestResponse());
+    expect(await resolveNonDolbyRendition('http://host/movie/m3.m3u8'))
+      .toBe('http://host/movie/hdr10.m3u8');
+    expect(await resolveNonDolbyRendition('http://host/movie/m3.m3u8'))
+      .toBe('http://host/movie/hdr10.m3u8');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns the URL itself for a master with no Dolby Vision variant', async () => {
+    const sdrMaster = [
+      '#EXTM3U',
+      '#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080,CODECS="hvc1.1.6.L120.B0,ec-3"',
+      'sdr.m3u8',
+      '',
+    ].join('\n');
+    const bytes = new TextEncoder().encode(sdrMaster);
+    fetchMock.mockResolvedValue({ ...streamResponse(bytes, bytes.length, 200).response, ok: true, headers: new Headers() });
+    expect(await resolveNonDolbyRendition('http://host/movie/m4.m3u8'))
+      .toBe('http://host/movie/m4.m3u8');
   });
 });

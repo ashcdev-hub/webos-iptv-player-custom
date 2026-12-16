@@ -14,10 +14,11 @@ const { catalogMock, storageMock, watchlistState, toastMock } = vi.hoisted(() =>
     for (const id of ids) watchlistState.marks[`${kind}|${id}`] = { ...watchlistState.marks[`${kind}|${id}`], ...flags };
   };
   return {
-    catalogMock: { loadSeriesCategories: vi.fn(), loadSeries: vi.fn(), loadSeriesInfo: vi.fn() },
+    catalogMock: { loadSeriesCategories: vi.fn(), loadSeries: vi.fn(), loadSeriesInfo: vi.fn(), loadAllSeries: vi.fn() },
     watchlistState,
     storageMock: {
       getLlmConfig: vi.fn(() => ({ baseUrl: 'http://host/v1', model: 'm1' })),
+      getVodPreferHls: vi.fn(() => false),
       getCatalogSort: vi.fn((): CatalogSortPreference => ({ by: 'default', direction: 'asc' })),
       setCatalogSort: vi.fn((_kind: 'vod' | 'series', _sort: CatalogSortPreference) => true),
       getResumeList: vi.fn(() => [] as unknown[]),
@@ -120,6 +121,148 @@ describe('Series browse + grid', () => {
     storageMock.getResumeList.mockReturnValue([entries[0], entries[1], entries[3]]);
     view.refreshPlaybackState();
     expect(container.querySelector('.catalog-layer-browse .focused')?.getAttribute('data-key')).toBe('r:e4');
+  });
+
+  it('searches all series from the browse search box across categories', async () => {
+    catalogMock.loadAllSeries.mockResolvedValue([
+      series('s1', 'Alpha One', '1'),
+      series('s2', 'Blade Runner 2099', '2'),
+      series('s3', 'Other Show', '2'),
+    ]);
+    const { view, handlers } = await openWith(
+      [{ id: '1', name: 'Cat A' }, { id: '2', name: 'Cat B' }],
+      [series('s1', 'Alpha One', '1')],
+    );
+    const input = container.querySelector<HTMLInputElement>('.catalog-browse-search-input')!;
+    expect(input).not.toBeNull();
+    expect(input.placeholder).toBe('Search all series');
+    input.dispatchEvent(new CustomEvent('nav:hover', { bubbles: true }));
+    view.handleAction('select');
+    expect(document.activeElement).toBe(input);
+
+    vi.useFakeTimers();
+    try {
+      input.value = 'blade';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      vi.advanceTimersByTime(300);
+    } finally {
+      vi.useRealTimers();
+    }
+    await vi.waitFor(() => expect(container.textContent).toContain('Blade Runner 2099'));
+    const railNames = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-rail-key^="cat:"] .catalog-tile-name'),
+    ).map(el => el.textContent);
+    expect(railNames).toEqual(['Blade Runner 2099']);
+    expect(catalogMock.loadAllSeries).toHaveBeenCalledTimes(1);
+
+    // Enter opens the flat all-results grid, still filtered by the query.
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await vi.waitFor(() => expect(container.querySelector('.catalog-layer-grid')?.textContent).toContain('Blade Runner 2099'));
+    expect(container.querySelector('.catalog-grid-title')?.textContent).toContain('Search all series');
+    expect(container.querySelector<HTMLInputElement>('.catalog-filter-input')!.value).toBe('blade');
+    view.handleAction('back');
+    expect(container.querySelector<HTMLInputElement>('.catalog-browse-search-input')!.value).toBe('blade');
+
+    // A result from a category no rail loaded still opens its detail.
+    catalogMock.loadSeriesInfo.mockResolvedValue({ seasons: [], episodesBySeason: {} });
+    input.blur();
+    const tile = container.querySelector<HTMLElement>('.catalog-tile[data-item-id="s2"]')!;
+    tile.dispatchEvent(new CustomEvent('nav:hover', { bubbles: true }));
+    view.handleAction('select');
+    await vi.waitFor(() => expect(catalogMock.loadSeriesInfo).toHaveBeenCalled());
+    expect(catalogMock.loadSeriesInfo.mock.calls[0][1]).toBe('s2');
+    view.handleAction('back');
+
+    // Back clears the browse search before leaving the tab.
+    view.handleAction('back');
+    expect(handlers.onBack).not.toHaveBeenCalled();
+    expect(container.querySelector<HTMLInputElement>('.catalog-browse-search-input')!.value).toBe('');
+    await vi.waitFor(() => expect(container.textContent).toContain('Alpha One'));
+    view.handleAction('back');
+    expect(handlers.onBack).toHaveBeenCalledTimes(1);
+
+    const again = container.querySelector<HTMLInputElement>('.catalog-browse-search-input')!;
+    vi.useFakeTimers();
+    try {
+      again.value = 'zzzz';
+      again.dispatchEvent(new Event('input', { bubbles: true }));
+      vi.advanceTimersByTime(300);
+    } finally {
+      vi.useRealTimers();
+    }
+    await vi.waitFor(() => expect(container.textContent).toContain('No titles match these filters.'));
+  });
+
+  it('Back in the browse search box clears it and releases the caret', async () => {
+    const { view, handlers } = await openWith();
+    const input = container.querySelector<HTMLInputElement>('.catalog-browse-search-input')!;
+    input.focus();
+    vi.useFakeTimers();
+    try {
+      input.value = 'blade';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      vi.advanceTimersByTime(300);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(document.activeElement).toBe(input);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(input.value).toBe('');
+    expect(document.activeElement).not.toBe(input);
+    expect(handlers.onBack).not.toHaveBeenCalled();
+    view.handleAction('back');
+    expect(handlers.onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the ring on the browse search box while it has the caret, then follows the pointer', async () => {
+    const { view } = await openWith();
+    const input = container.querySelector<HTMLInputElement>('.catalog-browse-search-input')!;
+    input.focus();
+    view.focusScope.track(JSON.stringify(['browse', '', 'browse-search']));
+    Focus.flush();
+    const tile = container.querySelector<HTMLElement>('.catalog-tile[data-item-id="s1"]')!;
+    tile.dispatchEvent(new CustomEvent('nav:hover', { bubbles: true }));
+    Focus.flush();
+    expect(tile.classList.contains('focused')).toBe(false);
+    input.blur();
+    Focus.flush();
+    expect(tile.classList.contains('focused')).toBe(true);
+  });
+
+  it('caps the browse search rails', async () => {
+    const cats = Array.from({ length: 13 }, (_, i) => ({ id: String(i + 1), name: `Cat ${i + 1}` }));
+    catalogMock.loadAllSeries.mockResolvedValue(
+      cats.map((cat, i) => series(`s${i}`, `Alpha ${i}`, cat.id)),
+    );
+    await openWith(cats, [series('s0', 'Alpha 0', '1')]);
+    const input = container.querySelector<HTMLInputElement>('.catalog-browse-search-input')!;
+    vi.useFakeTimers();
+    try {
+      input.value = 'alpha';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      vi.advanceTimersByTime(300);
+    } finally {
+      vi.useRealTimers();
+    }
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-rail-key^="cat:"]').length).toBe(12));
+  });
+
+  it('shows loading while all series load for the browse search', async () => {
+    let release!: (items: unknown[]) => void;
+    catalogMock.loadAllSeries.mockReturnValue(new Promise(resolve => { release = resolve; }));
+    await openWith();
+    const input = container.querySelector<HTMLInputElement>('.catalog-browse-search-input')!;
+    vi.useFakeTimers();
+    try {
+      input.value = 'blade';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      vi.advanceTimersByTime(300);
+    } finally {
+      vi.useRealTimers();
+    }
+    await vi.waitFor(() => expect(container.textContent).toContain('Loading all titles…'));
+    release([series('s2', 'Blade Runner 2099', '1')]);
+    await vi.waitFor(() => expect(container.textContent).toContain('Blade Runner 2099'));
   });
 
   it('leaves the collection when playback completes its final episode', async () => {

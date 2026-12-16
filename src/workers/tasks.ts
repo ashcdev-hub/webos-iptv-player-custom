@@ -690,6 +690,10 @@ export interface AppWorkerTasks {
     request: { token: string };
     response: void;
   };
+  'cache.read-held': {
+    request: { token: string; start: number; count: number };
+    response: { items: unknown[]; total: number } | null;
+  };
   'search.index': {
     request: SearchIndexRequest;
     response: SearchIndexResponse;

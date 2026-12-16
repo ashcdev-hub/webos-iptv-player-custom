@@ -43,6 +43,7 @@ const {
     }[],
     manualEpgSources: [] as ManualEpgSource[],
     autoPlay: false,
+    vodPreferHls: false,
     livePreview: false,
     animationMode: 'reduced' as AnimationMode,
     theme: 'midnight' as string,
@@ -114,6 +115,7 @@ const {
         playlistIds: source.playlistIds.slice(),
       }))),
       getAutoPlay: vi.fn(() => state.autoPlay),
+      getVodPreferHls: vi.fn(() => state.vodPreferHls),
       getLivePreview: vi.fn(() => state.livePreview),
       getAnimationMode: vi.fn(() => state.animationMode),
       getTheme: vi.fn(() => state.theme),
@@ -157,6 +159,7 @@ const {
         return true;
       }),
       setAutoPlay: vi.fn(),
+      setVodPreferHls: vi.fn(),
       setLivePreview: vi.fn((value: boolean) => { state.livePreview = value; }),
       setAnimationMode: vi.fn((value: AnimationMode) => { state.animationMode = value; }),
       setTheme: vi.fn((id: string) => { state.theme = id; }),
@@ -315,6 +318,7 @@ beforeEach(() => {
   state.playlists = [];
   state.manualEpgSources = [];
   state.autoPlay = false;
+  state.vodPreferHls = false;
   state.livePreview = false;
   state.animationMode = 'reduced';
   state.theme = 'midnight';
@@ -1641,6 +1645,12 @@ describe('Settings editing', () => {
     expect(activeVal()).toBe('off');
     click('#auto-play [data-value="on"]');
     expect(activeVal()).toBe('on');
+  });
+
+  it('persisting saves prefer-HLS for movies and series', () => {
+    click('#vod-prefer-hls [data-value="on"]');
+    click('#save-settings');
+    expect(storageMock.setVodPreferHls).toHaveBeenCalledWith(true);
   });
 
   it('stops AI program genres before it clears the cache, so a finishing batch writes nothing back', async () => {

@@ -4,8 +4,8 @@ import { html, raw, Safe } from '../utils/dom';
 import { morph } from '../utils/morph';
 import { runtimeMinutes } from '../utils/time';
 import { StorageService } from '../services/storage-service';
-import { loadSeriesCategories, loadSeries, loadSeriesInfo } from '../services/xtream-catalog';
-import { xtreamEpisodeUrl, type XtreamCredentials } from '../utils/xtream-url';
+import { loadSeriesCategories, loadSeries, loadSeriesInfo, loadAllSeries } from '../services/xtream-catalog';
+import { xtreamEpisodeUrls, type XtreamCredentials } from '../utils/xtream-url';
 import { CatalogView, type CatalogHandlers, type CollectionKind, type CollectionEntry, type TranslationTarget } from './catalog-view';
 import { programDescription, programTitleLabel, programView, ProgramTranslation, type TranslationSource } from './program-translation';
 import type { ProgramText } from '../services/epg-translation';
@@ -39,6 +39,8 @@ export class Series extends CatalogView<SeriesCategory, SeriesItem> {
   protected scopeName(): 'series' { return 'series'; }
   protected get emptyMessage(): string { return t('catalog.noSeries'); }
   protected get gridEmptyMessage(): string { return t('catalog.noSeriesCategory'); }
+  protected override get allSearchPlaceholderKey(): 'catalog.searchAllSeries' { return 'catalog.searchAllSeries'; }
+  protected override loadAllItemsSource() { return loadAllSeries; }
   protected itemCount(count: number): string { return tp('catalog.seriesCount', count); }
 
   private currentSeries: SeriesItem | null = null;
@@ -419,8 +421,12 @@ export class Series extends CatalogView<SeriesCategory, SeriesItem> {
 
   private episodePlayback(series: SeriesItem, ep: Episode): VodQueueItem {
     const a = this.account!;
+    const urls = xtreamEpisodeUrls(
+      this.creds(), ep.id, ep.containerExtension || 'mp4', StorageService.getVodPreferHls(),
+    );
     return {
-      url: xtreamEpisodeUrl(this.creds(), ep.id, ep.containerExtension || 'mp4'),
+      url: urls.url,
+      ...(urls.fallbackUrl ? { fallbackUrl: urls.fallbackUrl } : {}),
       title: this.episodeLabel(series, ep),
       poster: ep.poster || series.poster,
       accountId: a.id,
@@ -507,8 +513,12 @@ export class Series extends CatalogView<SeriesCategory, SeriesItem> {
     const a = this.account;
     const r = this.resume.find((e) => e.itemId === episodeId);
     if (!a || !r) return;
+    const urls = xtreamEpisodeUrls(
+      this.creds(), r.itemId, r.ext || 'mp4', StorageService.getVodPreferHls(),
+    );
     this.playSeriesEpisode({
-      url: xtreamEpisodeUrl(this.creds(), r.itemId, r.ext || 'mp4'),
+      url: urls.url,
+      ...(urls.fallbackUrl ? { fallbackUrl: urls.fallbackUrl } : {}),
       title: r.name,
       poster: r.poster,
       accountId: a.id,

@@ -15,6 +15,8 @@ export function holdWorkerValue(
   const generation = appWorkerGeneration();
   const expiry = setTimeout(() => releaseHeldRecord(value), CONFIG.XTREAM.HELD_LIST_MS);
   holdRecord(value, {
+    token,
+    read: (start, count) => runAppWorkerTask('cache.read-held', { token, start, count }).catch(() => null),
     ...(held.bytes !== undefined
       ? { bytes: held.bytes }
       // Left out of the load so it didn't wait on a walk of the whole value.

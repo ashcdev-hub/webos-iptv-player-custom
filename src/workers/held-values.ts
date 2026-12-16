@@ -68,6 +68,17 @@ export function holdEpg(build: () => unknown): string {
   }, 'epg');
 }
 
+/** One slice of a held list, or null once the value is gone. */
+export function readHeldSlice(
+  token: string, start: number, count: number,
+): { items: unknown[]; total: number } | null {
+  const held = values.get(token);
+  if (!held) return null;
+  const value = held.read();
+  if (!Array.isArray(value)) return null;
+  return { items: value.slice(start, start + count), total: value.length };
+}
+
 /** `serializedBytes` of the held value, or null once it is gone. */
 export function measureHeldValue(token: string): number | null {
   const held = values.get(token);
