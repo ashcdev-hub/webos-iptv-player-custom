@@ -5,7 +5,9 @@ This repository is a private fork of
 at v1.20.0 (upstream commit `668aef9`), licensed under Apache-2.0
 (see `LICENSE`). It is installed side-by-side with the stock player
 under its own app id, `com.ash.iptvplayer`, on a rooted LG OLED55C26LD
-(webOS 9.2.2-61, software 23.25.55). Stock and custom installs keep
+(webOS 10.3.1-3006, software 33.31.68, updated by manual USB flash from
+23.25.55/webOS 24; root and Homebrew persistence survived the update).
+Stock and custom installs keep
 separate storage; either can be removed without affecting the other.
 
 ## Why this fork exists
@@ -192,7 +194,7 @@ is reinstalling the archived stock IPK the same way.
 
 ## Status
 
-Built and verified on the target TV (OLED55C26LD, webOS 9.2.2-61):
+Built and verified on the target TV (OLED55C26LD, webOS 10.3.1-3006):
 live/movie/series playback, category exclusion end-to-end from the
 LAN page, settings changes applying live, persistence across app
 restarts and TV reboots. Upstream sync is manual: cherry-pick or
