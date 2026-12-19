@@ -231,6 +231,10 @@ export const CONFIG = {
     // clock before stamping catch-up without it.
     CATCHUP_CLOCK_WAIT_MS: 5000,
     CATEGORY_MAX_BYTES: 2 * 1024 * 1024, // category-list response budget
+    // Personal-fork standing rule: when an account has no manual Live filter,
+    // only Live categories whose names start with one of these prefixes load.
+    // The order is also their group display priority, first prefix first.
+    LIVE_CATEGORY_PREFIXES: ['4K|', 'UK|', 'EN|', 'US|'],
     CATALOG_MAX_BYTES: 32 * 1024 * 1024, // full or per-category stream-list budget
     // One streamed request for a whole catalog; the worker keeps only parsed items.
     WHOLE_CATALOG_MAX_BYTES: 256 * 1024 * 1024,

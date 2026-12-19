@@ -162,6 +162,7 @@ import { ChannelCustomizationService } from './channel-customization';
 import { heldRecord } from './held-records';
 import { ParentalControlService } from './parental-control';
 import { CONFIG } from '../config';
+import { XtreamRequestError } from './xtream-client';
 import { connectionLimit, resetConnectionLimits } from './connection-limits';
 import { loadedSources } from '../utils/playlist';
 
@@ -826,10 +827,10 @@ http://host/series/u1/p1/301.mkv`);
     expect(channels.map(channel => channel.name)).toEqual(['Alpha', 'Bravo']);
   });
 
-  it('does not request live categories when get.php returns channels', async () => {
+  it('requests live categories once to evaluate the Live prefix rule', async () => {
     await PlaylistService.refresh();
-    expect(fetchTextMock.mock.calls.some(([url]) =>
-      url.includes('action=get_live_categories'))).toBe(false);
+    expect(fetchTextMock.mock.calls.filter(([url]) =>
+      url.includes('action=get_live_categories'))).toHaveLength(1);
   });
 
   it.each([
@@ -1282,6 +1283,13 @@ http://host:8080/live/u1/p1/102.ts`;
     ]);
   }
 
+  function usePrefixes(prefixes: string[]): () => void {
+    const xtream = CONFIG.XTREAM as unknown as { LIVE_CATEGORY_PREFIXES: string[] };
+    const original = xtream.LIVE_CATEGORY_PREFIXES;
+    xtream.LIVE_CATEGORY_PREFIXES = prefixes;
+    return () => { xtream.LIVE_CATEGORY_PREFIXES = original; };
+  }
+
   function referencesPassed(): string[] | undefined {
     const streams = vi.mocked(fetchAndParseM3U).mock.calls[0][2];
     return streams?.map(stream => stream.streamId);
@@ -1312,11 +1320,305 @@ http://host:8080/live/u1/p1/102.ts`;
     });
   });
 
-  it('loads every Live channel without a filter', async () => {
+  it('loads every Live channel when no panel category uses the allowed prefixes', async () => {
+    const restore = usePrefixes(['AA|']);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const channels = await PlaylistService.refresh();
+      expect(channels.map(channel => channel.name)).toEqual(['Alpha', 'Bravo']);
+      expect(referencesPassed()).toEqual(['101', '102']);
+      expect(vi.mocked(fetchAndParseM3U).mock.calls[0][5]).toBeUndefined();
+      expect(warn.mock.calls.map(args => args.join(' ')).join('\n'))
+        .toContain('event=xtream.category_filter.prefix_inactive');
+    } finally {
+      warn.mockRestore();
+      restore();
+    }
+  });
+
+  it('keeps only prefix-matched categories when no manual filter is set', async () => {
+    const restore = usePrefixes(['AA|']);
+    const info = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      categoriesBody = JSON.stringify([
+        { category_id: 'c1', category_name: 'AA|News' },
+        { category_id: 'c2', category_name: 'BB|Sports' },
+      ]);
+      account();
+
+      const channels = await PlaylistService.refresh();
+
+      expect(info.mock.calls.map(args => args.join(' ')).join('\n'))
+        .toContain('event=xtream.category_filter.applied');
+      expect(info.mock.calls.map(args => args.join(' ')).join('\n'))
+        .toContain('rule=prefix');
+      expect(referencesPassed()).toEqual(['101']);
+      expect(channels.map(channel => channel.name)).toEqual(['Alpha']);
+    } finally {
+      info.mockRestore();
+      restore();
+    }
+  });
+
+  it('orders prefix-rule groups by prefix priority, keeping provider order within a prefix', async () => {
+    const restore = usePrefixes(['AA|', 'BB|']);
+    try {
+      categoriesBody = JSON.stringify([
+        { category_id: 'c1', category_name: 'AA|One' },
+        { category_id: 'c2', category_name: 'BB|Two' },
+      ]);
+      liveStreamsBody = JSON.stringify([
+        { stream_id: 101, name: 'Bravo', category_id: 'c2', tv_archive: 0 },
+        { stream_id: 102, name: 'Alpha', category_id: 'c1', tv_archive: 0 },
+        { stream_id: 103, name: 'Charlie', category_id: 'c1', tv_archive: 0 },
+      ]);
+      fetchTextMock.mockImplementation((url: string) => {
+        if (url.includes('action=get_live_streams')) return Promise.resolve(liveStreamsBody);
+        if (url.includes('action=get_live_categories')) return Promise.resolve(categoriesBody);
+        if (url.includes('player_api.php')) return Promise.resolve('{}');
+        return Promise.resolve(`#EXTM3U
+#EXTINF:-1 group-title="BB|Two",Bravo
+http://host:8080/live/u1/p1/101.ts
+#EXTINF:-1 group-title="AA|One",Alpha
+http://host:8080/live/u1/p1/102.ts
+#EXTINF:-1 group-title="AA|One",Charlie
+http://host:8080/live/u1/p1/103.ts`);
+      });
+      account();
+
+      const channels = await PlaylistService.refresh();
+
+      expect(channels.map(channel => channel.name)).toEqual(['Alpha', 'Charlie', 'Bravo']);
+      expect(PlaylistService.getGroupsForPlaylist()).toEqual(['AA|One', 'BB|Two']);
+      const scheduled = cacheMock.scheduleCachedPlaylist.mock.calls[0][0] as Channel[];
+      expect(scheduled.map(channel => channel.name)).toEqual(['Alpha', 'Charlie', 'Bravo']);
+      expect(heldRecord(scheduled)).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it('keeps provider order under a manual Live filter', async () => {
+    categoriesBody = JSON.stringify([
+      { category_id: 'c1', category_name: 'AA|One' },
+      { category_id: 'c2', category_name: 'BB|Two' },
+    ]);
+    liveStreamsBody = JSON.stringify([
+      { stream_id: 101, name: 'Bravo', category_id: 'c2', tv_archive: 0 },
+      { stream_id: 102, name: 'Alpha', category_id: 'c1', tv_archive: 0 },
+    ]);
+    fetchTextMock.mockImplementation((url: string) => {
+      if (url.includes('action=get_live_streams')) return Promise.resolve(liveStreamsBody);
+      if (url.includes('action=get_live_categories')) return Promise.resolve(categoriesBody);
+      if (url.includes('player_api.php')) return Promise.resolve('{}');
+      return Promise.resolve(`#EXTM3U
+#EXTINF:-1 group-title="BB|Two",Bravo
+http://host:8080/live/u1/p1/101.ts
+#EXTINF:-1 group-title="AA|One",Alpha
+http://host:8080/live/u1/p1/102.ts`);
+    });
+    account({ mode: 'include', ids: ['c1', 'c2'] });
+
     const channels = await PlaylistService.refresh();
-    expect(channels.map(channel => channel.name)).toEqual(['Alpha', 'Bravo']);
-    expect(referencesPassed()).toEqual(['101', '102']);
-    expect(vi.mocked(fetchAndParseM3U).mock.calls[0][5]).toBeUndefined();
+
+    expect(channels.map(channel => channel.name)).toEqual(['Bravo', 'Alpha']);
+  });
+
+  it('orders Player API fallback channels by prefix priority', async () => {
+    const restore = usePrefixes(['AA|', 'BB|']);
+    try {
+      categoriesBody = JSON.stringify([
+        { category_id: 'c1', category_name: 'AA|One' },
+        { category_id: 'c2', category_name: 'BB|Two' },
+      ]);
+      fetchTextMock.mockImplementation((url: string) => {
+        if (url.includes('action=get_live_streams')) {
+          return Promise.resolve(JSON.stringify([
+            { stream_id: 202, name: 'Bravo', category_id: 'c2', tv_archive: 0 },
+            { stream_id: 201, name: 'Alpha', category_id: 'c1', tv_archive: 0 },
+          ]));
+        }
+        if (url.includes('action=get_live_categories')) return Promise.resolve(categoriesBody);
+        if (url.includes('player_api.php')) return Promise.resolve('{}');
+        return Promise.resolve('#EXTM3U');
+      });
+      account();
+
+      const channels = await PlaylistService.refresh();
+
+      expect(channels.map(channel => channel.name)).toEqual(['Alpha', 'Bravo']);
+    } finally {
+      restore();
+    }
+  });
+
+  it('filters by category name from the prefix rule when the Live catalog is unavailable', async () => {
+    const restore = usePrefixes(['AA|']);
+    try {
+      categoriesBody = JSON.stringify([
+        { category_id: 'c1', category_name: 'AA|News' },
+        { category_id: 'c2', category_name: 'BB|Sports' },
+      ]);
+      fetchTextMock.mockImplementation((url: string) => {
+        if (url.includes('action=get_live_streams')) return Promise.resolve('<html>nope</html>');
+        if (url.includes('action=get_live_categories')) return Promise.resolve(categoriesBody);
+        if (url.includes('player_api.php')) return Promise.resolve('{}');
+        return Promise.resolve(`#EXTM3U
+#EXTINF:-1 group-title="AA|News",Alpha
+http://host:8080/live/u1/p1/101.ts
+#EXTINF:-1 group-title="BB|Sports",Bravo
+http://host:8080/live/u1/p1/102.ts`);
+      });
+      account();
+
+      const channels = await PlaylistService.refresh();
+
+      expect(vi.mocked(fetchAndParseM3U).mock.calls[0][5])
+        .toEqual({ mode: 'include', names: ['aa|news'] });
+      expect(channels.map(channel => channel.name)).toEqual(['Alpha']);
+    } finally {
+      restore();
+    }
+  });
+
+  it('prefers a manual Live filter over the prefix rule', async () => {
+    const restore = usePrefixes(['AA|']);
+    try {
+      categoriesBody = JSON.stringify([
+        { category_id: 'c1', category_name: 'AA|News' },
+        { category_id: 'c2', category_name: 'BB|Sports' },
+      ]);
+      account({ mode: 'include', ids: ['c2'] });
+
+      const channels = await PlaylistService.refresh();
+
+      expect(referencesPassed()).toEqual(['102']);
+      expect(channels.map(channel => channel.name)).toEqual(['Bravo']);
+      expect(fetchTextMock.mock.calls.some(([url]) =>
+        url.includes('action=get_live_categories'))).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
+  it('does not announce new categories found by the prefix rule', async () => {
+    const restore = usePrefixes(['AA|']);
+    try {
+      categoriesBody = JSON.stringify([
+        { category_id: 'c1', category_name: 'AA|News' },
+        { category_id: 'c2', category_name: 'BB|Sports' },
+      ]);
+      storageMock.liveCategorySnapshots.set('x', {
+        knownIds: [],
+        announcedIds: [],
+        counts: {},
+      });
+      account();
+
+      await PlaylistService.refresh();
+
+      expect(PlaylistService.takeLiveCategoryNotices()).toEqual([]);
+      expect(storageMock.liveCategorySnapshots.get('x')).toEqual({
+        knownIds: [],
+        announcedIds: [],
+        counts: { c1: 1, c2: 1 },
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  it('applies the prefix rule to the Player API fallback when get.php returns no channels', async () => {
+    const restore = usePrefixes(['AA|']);
+    try {
+      categoriesBody = JSON.stringify([
+        { category_id: 'c1', category_name: 'AA|One' },
+        { category_id: 'c2', category_name: 'BB|Two' },
+      ]);
+      fetchTextMock.mockImplementation((url: string) => {
+        if (url.includes('action=get_live_streams')) {
+          return Promise.resolve(JSON.stringify([
+            { stream_id: 201, name: 'Alpha', category_id: 'c1', tv_archive: 0 },
+            { stream_id: 202, name: 'Bravo', category_id: 'c2', tv_archive: 0 },
+          ]));
+        }
+        if (url.includes('action=get_live_categories')) return Promise.resolve(categoriesBody);
+        if (url.includes('player_api.php')) return Promise.resolve('{}');
+        return Promise.resolve('#EXTM3U');
+      });
+      account();
+
+      const channels = await PlaylistService.refresh();
+
+      expect(channels.map(channel => channel.name)).toEqual(['Alpha']);
+      expect(channels[0].group).toBe('AA|One');
+    } finally {
+      restore();
+    }
+  });
+
+  it('re-derives the prefix rule in the Player API fallback when the first categories fetch fails', async () => {
+    const restore = usePrefixes(['AA|']);
+    try {
+      categoriesBody = JSON.stringify([
+        { category_id: 'c1', category_name: 'AA|One' },
+        { category_id: 'c2', category_name: 'BB|Two' },
+      ]);
+      let categoriesCalls = 0;
+      fetchTextMock.mockImplementation((url: string) => {
+        if (url.includes('action=get_live_streams')) {
+          return Promise.resolve(JSON.stringify([
+            { stream_id: 201, name: 'Alpha', category_id: 'c1', tv_archive: 0 },
+            { stream_id: 202, name: 'Bravo', category_id: 'c2', tv_archive: 0 },
+          ]));
+        }
+        if (url.includes('action=get_live_categories')) {
+          categoriesCalls += 1;
+          return Promise.resolve(categoriesCalls === 1 ? '<html>nope</html>' : categoriesBody);
+        }
+        if (url.includes('player_api.php')) return Promise.resolve('{}');
+        return Promise.resolve('#EXTM3U');
+      });
+      account();
+
+      const channels = await PlaylistService.refresh();
+
+      expect(categoriesCalls).toBeGreaterThanOrEqual(2);
+      expect(channels.map(channel => channel.name)).toEqual(['Alpha']);
+      expect(channels[0].group).toBe('AA|One');
+    } finally {
+      restore();
+    }
+  });
+
+  it('writes no category snapshot when the load is canceled during the prefix categories fetch', async () => {
+    const controller = new AbortController();
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    fetchTextMock.mockImplementation((url: string) => {
+      if (url.includes('action=get_live_streams')) {
+        return Promise.resolve(JSON.stringify(liveStreams));
+      }
+      if (url.includes('action=get_live_categories')) {
+        markStarted();
+        return new Promise<never>((_resolve, reject) => {
+          controller.signal.addEventListener('abort', () =>
+            reject(new XtreamRequestError('cancelled', 'cancelled')));
+        });
+      }
+      if (url.includes('player_api.php')) {
+        return Promise.resolve(JSON.stringify({ server_info: { timezone: 'UTC' } }));
+      }
+      return Promise.resolve(XT);
+    });
+    account();
+
+    const refreshing = PlaylistService.refresh(undefined, { signal: controller.signal });
+    await started;
+    controller.abort();
+    await refreshing;
+
+    expect(storageMock.setLiveCategorySnapshot).not.toHaveBeenCalled();
   });
 
   it('narrows the Live references to included categories and keeps catch-up', async () => {

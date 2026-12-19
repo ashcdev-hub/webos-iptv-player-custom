@@ -82,6 +82,43 @@ export function normalizeGroupName(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+export function hasAllowedCategoryPrefix(
+  name: string,
+  prefixes: readonly string[],
+): boolean {
+  const normalized = normalizeGroupName(name);
+  return prefixes.some((prefix) => {
+    const normalizedPrefix = normalizeGroupName(prefix);
+    return normalizedPrefix !== '' && normalized.startsWith(normalizedPrefix);
+  });
+}
+
+/** Display rank of a group name by allowed prefix; unmatched groups rank last. */
+export function liveGroupPrefixRank(
+  group: string,
+  prefixes: readonly string[],
+): number {
+  const normalized = normalizeGroupName(group);
+  const at = prefixes.findIndex((prefix) => {
+    const normalizedPrefix = normalizeGroupName(prefix);
+    return normalizedPrefix !== '' && normalized.startsWith(normalizedPrefix);
+  });
+  return at >= 0 ? at : prefixes.length;
+}
+
+/** Include filter for the categories whose names start with an allowed
+ *  prefix, or undefined when the panel uses none of the prefixes, so a
+ *  panel with a different naming scheme loads unfiltered instead of empty. */
+export function liveCategoryFilterForPrefixes(
+  categories: readonly { id: string; name: string }[],
+  prefixes: readonly string[],
+): XtreamLiveCategoryFilter | undefined {
+  const ids = uniqueIds(categories
+    .filter(category => hasAllowedCategoryPrefix(category.name, prefixes))
+    .map(category => category.id));
+  return ids.length ? { mode: 'include', ids } : undefined;
+}
+
 /** The name-match fallback used when the Live catalog is unavailable; null
  *  when the category list is unavailable too. */
 export function liveCategoryGroupFilter(

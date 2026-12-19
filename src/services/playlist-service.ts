@@ -59,11 +59,14 @@ import { isSourceEnabled } from '../utils/playlist';
 import {
   filterLiveStreams,
   liveCategoryCounts,
+  liveCategoryFilterForPrefixes,
   liveCategoryGroupFilter,
+  liveGroupPrefixRank,
   newLiveCategoryIds,
   normalizeLiveCategoryFilter,
   type XtreamGroupNameFilter,
 } from '../utils/xtream-category-filter';
+import { CONFIG } from '../config';
 import { liveParentalRequest, ParentalControlService } from './parental-control';
 import type { XtreamCatchupCounts } from '../workers/tasks';
 
@@ -635,9 +638,12 @@ class PlaylistServiceImpl {
       let xtreamReferences: XtreamLiveStream[] | undefined;
       let xtreamCatalogAvailable = false;
       let xtreamGroupFilter: XtreamGroupNameFilter | undefined;
-      const categoryFilter = pl.source === 'xtream'
+      const manualCategoryFilter = pl.source === 'xtream'
         ? normalizeLiveCategoryFilter(pl.xtream?.liveCategories)
         : undefined;
+      let categoryFilter = manualCategoryFilter;
+      let prefixCategories: XtreamLiveCategory[] | undefined;
+      let prefixRuleActive = false;
       if (pl.source === 'xtream' && pl.xtream) {
         const credentials = { baseUrl: pl.url, ...pl.xtream };
         xtreamCredentials = credentials;
@@ -672,6 +678,27 @@ class PlaylistServiceImpl {
           `items=${String(liveCatalog.streams.length)}`,
           `elapsedMs=${String(Date.now() - catalogStarted)}`,
         );
+        if (!manualCategoryFilter) {
+          try {
+            prefixCategories = await client.getLiveCategories(signal);
+          } catch {
+            if (signal?.aborted) break;
+            prefixCategories = [];
+          }
+          categoryFilter = liveCategoryFilterForPrefixes(
+            prefixCategories,
+            CONFIG.XTREAM.LIVE_CATEGORY_PREFIXES,
+          );
+          prefixRuleActive = categoryFilter !== undefined;
+          if (!categoryFilter) {
+            log.warn(
+              'Xtream Live prefix rule inactive; loading unfiltered',
+              'event=xtream.category_filter.prefix_inactive',
+              `load=${String(load)}`,
+              `categories=${String(prefixCategories.length)}`,
+            );
+          }
+        }
         xtreamReferences = filterLiveStreams(categoryFilter, xtreamStreams);
         if (categoryFilter && liveCatalog.available) {
           log.info(
@@ -679,12 +706,13 @@ class PlaylistServiceImpl {
             'event=xtream.category_filter.applied',
             `load=${String(load)}`,
             `mode=${categoryFilter.mode}`,
+            `rule=${manualCategoryFilter ? 'manual' : 'prefix'}`,
             `categories=${String(categoryFilter.ids.length)}`,
             `kept=${String(xtreamReferences.length)}`,
             `total=${String(xtreamStreams.length)}`,
           );
         } else if (categoryFilter) {
-          const categories = await client.getLiveCategories(signal);
+          const categories = prefixCategories ?? await client.getLiveCategories(signal);
           xtreamGroupFilter = liveCategoryGroupFilter(categoryFilter, categories) ?? undefined;
           log.warn(
             xtreamGroupFilter
@@ -694,14 +722,15 @@ class PlaylistServiceImpl {
               ? 'event=xtream.category_filter.name_match'
               : 'event=xtream.category_filter.unavailable',
             `load=${String(load)}`,
+            `rule=${manualCategoryFilter ? 'manual' : 'prefix'}`,
           );
           if (xtreamGroupFilter) {
-            this.recordLiveCategories(pl, categoryFilter, categories.map(category => category.id));
+            this.recordLiveCategories(pl, manualCategoryFilter, categories.map(category => category.id));
           }
         }
         if (liveCatalog.available) {
           const counts = liveCategoryCounts(xtreamStreams);
-          this.recordLiveCategories(pl, categoryFilter, Object.keys(counts), counts);
+          this.recordLiveCategories(pl, manualCategoryFilter, Object.keys(counts), counts);
         }
         fetchUrl = xtreamPlaylistUrl(
           credentials,
@@ -789,6 +818,13 @@ class PlaylistServiceImpl {
             ? xtreamStreams ?? []
             : await client.getLiveStreams(signal);
           fallbackStreams = allStreams;
+          if (!categoryFilter) {
+            categoryFilter = liveCategoryFilterForPrefixes(
+              categories,
+              CONFIG.XTREAM.LIVE_CATEGORY_PREFIXES,
+            );
+            if (categoryFilter) prefixRuleActive = true;
+          }
           const streams = filterLiveStreams(categoryFilter, allStreams);
           log.info(
             'Xtream Player API live catalog completed',
@@ -811,6 +847,32 @@ class PlaylistServiceImpl {
           }
         }
         if (!parsed) throw new Error('Xtream source returned no playlist or live catalog');
+        if (prefixRuleActive) {
+          const prefixes = CONFIG.XTREAM.LIVE_CATEGORY_PREFIXES;
+          const ranks = new Map<string, number>();
+          const rankOf = (group: string): number => {
+            let rank = ranks.get(group);
+            if (rank === undefined) {
+              rank = liveGroupPrefixRank(group, prefixes);
+              ranks.set(group, rank);
+            }
+            return rank;
+          };
+          const decorated = parsed.channels.map((channel, index) => ({
+            channel,
+            index,
+            rank: rankOf(channel.group),
+          }));
+          decorated.sort((a, b) => a.rank - b.rank || a.index - b.index);
+          let orderChanged = false;
+          decorated.forEach((entry, index) => {
+            if (parsed.channels[index] !== entry.channel) orderChanged = true;
+            parsed.channels[index] = entry.channel;
+          });
+          // The worker's held copy is still in provider order; releasing it
+          // makes the cache write use this sorted page copy.
+          if (orderChanged) releaseHeldRecord(parsed.channels);
+        }
 
         if (workerCatchup) {
           logXtreamCatchup(workerCatchup);

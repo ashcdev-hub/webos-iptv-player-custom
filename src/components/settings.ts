@@ -436,11 +436,12 @@ export function liveCategoriesButtonContent(
   snapshot: XtreamLiveCategorySnapshot | null,
   catalogIds?: readonly string[],
   titleKey: 'liveCategories.title' | 'vodCategories.title' | 'seriesCategories.title' = 'liveCategories.title',
+  prefixSummary?: string,
 ): Safe {
   const ids = catalogIds ?? (snapshot ? Object.keys(snapshot.counts) : []);
   let value = '';
   if (!filter) {
-    value = t('liveCategories.all');
+    value = prefixSummary ? prefixSummary : t('liveCategories.all');
   } else if (ids.length) {
     const listed = new Set(filter.ids);
     const matched = ids.filter(id => listed.has(id)).length;
@@ -458,6 +459,7 @@ export function liveCategoriesButtonContent(
 /** One editable Xtream account: its fields grouped in a card
  *  keyed by the entry's stable id. Untrusted values interpolate through `html`. */
 function xtreamCard(pl: Partial<PlaylistEntry>) {
+  const liveFilter = normalizeLiveCategoryFilter(pl.xtream?.liveCategories);
   const liveOutput = normalizeXtreamLiveOutputPreference(pl.xtream?.liveOutput);
   const enabled = pl.enabled !== false;
   const key = `xtream:${pl.id || ''}`;
@@ -502,8 +504,11 @@ function xtreamCard(pl: Partial<PlaylistEntry>) {
                 data-key="${key}:check">${t('settings.check')}</button>
         <button class="btn btn-secondary xtream-live-categories" data-focusable
                 data-key="${key}:categories">${liveCategoriesButtonContent(
-          normalizeLiveCategoryFilter(pl.xtream?.liveCategories),
+          liveFilter,
           pl.id ? StorageService.getLiveCategorySnapshot(pl.id) : null,
+          undefined,
+          'liveCategories.title',
+          liveFilter ? undefined : CONFIG.XTREAM.LIVE_CATEGORY_PREFIXES.join(' '),
         )}</button>
         <button class="btn btn-secondary xtream-vod-categories" data-focusable
                 data-key="${key}:vodcategories">${liveCategoriesButtonContent(
@@ -3555,6 +3560,7 @@ export class Settings {
             reviewed,
             catalogIds,
             kind === 'live' ? 'liveCategories.title' : kind === 'vod' ? 'vodCategories.title' : 'seriesCategories.title',
+            kind === 'live' && !filter ? CONFIG.XTREAM.LIVE_CATEGORY_PREFIXES.join(' ') : undefined,
           ));
         }
         restoreFocus();

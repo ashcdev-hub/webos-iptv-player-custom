@@ -4,7 +4,10 @@ import {
   filterCatalogCategories,
   filterLiveStreams,
   createGroupNameMatcher,
+  hasAllowedCategoryPrefix,
   liveCategoryCounts,
+  liveCategoryFilterForPrefixes,
+  liveGroupPrefixRank,
   liveCategoryGroupFilter,
   newLiveCategoryIds,
   normalizeCategoryFilter,
@@ -153,4 +156,49 @@ describe('catalog category filters', () => {
     expect(filterCatalogCategories(undefined, categories)).toHaveLength(3);
   });
 
+});
+
+describe('live category prefixes', () => {
+  const prefixes = ['AA|', 'BB|'];
+
+  it('keeps names starting with an allowed prefix, ignoring case and edge spaces', () => {
+    expect(hasAllowedCategoryPrefix('AA|Alpha', prefixes)).toBe(true);
+    expect(hasAllowedCategoryPrefix('  bb|Bravo ', prefixes)).toBe(true);
+    expect(hasAllowedCategoryPrefix('CC|Charlie', prefixes)).toBe(false);
+    expect(hasAllowedCategoryPrefix('Alpha AA|', prefixes)).toBe(false);
+    expect(hasAllowedCategoryPrefix('AA', prefixes)).toBe(false);
+    expect(hasAllowedCategoryPrefix('AAB|Alpha', ['AA|'])).toBe(false);
+    expect(hasAllowedCategoryPrefix('AA|Alpha', [])).toBe(false);
+    expect(hasAllowedCategoryPrefix('AA|Alpha', [''])).toBe(false);
+    expect(hasAllowedCategoryPrefix('', prefixes)).toBe(false);
+  });
+
+  it('builds an include filter from the matching category ids', () => {
+    const categories = [
+      { id: 'c1', name: 'AA|Alpha' },
+      { id: 'c2', name: 'CC|Bravo' },
+      { id: 'c3', name: ' bb|Charlie' },
+      { id: 'c1', name: 'AA|Alpha again' },
+    ];
+    expect(liveCategoryFilterForPrefixes(categories, prefixes))
+      .toEqual({ mode: 'include', ids: ['c1', 'c3'] });
+  });
+
+  it('ranks groups by prefix order, unmatched groups last', () => {
+    expect(liveGroupPrefixRank('AA|Alpha', prefixes)).toBe(0);
+    expect(liveGroupPrefixRank(' bb|Bravo', prefixes)).toBe(1);
+    expect(liveGroupPrefixRank('CC|Charlie', prefixes)).toBe(2);
+    expect(liveGroupPrefixRank('Alpha', prefixes)).toBe(2);
+    expect(liveGroupPrefixRank('AA|Alpha', [''])).toBe(1);
+  });
+
+  it('leaves the rule inactive when the panel uses none of the prefixes', () => {
+    const categories = [
+      { id: 'c1', name: 'Alpha' },
+      { id: 'c2', name: 'CC|Bravo' },
+    ];
+    expect(liveCategoryFilterForPrefixes(categories, prefixes)).toBeUndefined();
+    expect(liveCategoryFilterForPrefixes([], prefixes)).toBeUndefined();
+    expect(liveCategoryFilterForPrefixes(categories, [])).toBeUndefined();
+  });
 });

@@ -419,6 +419,58 @@ describe('Sidebar', () => {
       expect(items()[2].classList.contains('focused')).toBe(true);
     });
 
+    it('accelerates held down repeats, then clamps at the end', () => {
+      const originalLength = channels.length;
+      try {
+        for (let i = 0; i < 9; i++) {
+          channels.push({
+            id: `x${i}`, name: `Extra ${i}`, logo: '', group: 'News', url: '',
+            extras: null, playlistIds: ['PL1'], catchup: '', catchupSource: '', catchupDays: 0,
+          });
+        }
+        sidebar.refresh();
+
+        sidebar.handleAction('down'); // 1 -> 2 (step 1)
+        expect(items()[2].classList.contains('focused')).toBe(true);
+        for (let i = 0; i < 6; i++) {
+          vi.advanceTimersByTime(100);
+          sidebar.handleAction('down'); // autorepeat at step 1 -> 8
+        }
+        expect(items()[8].classList.contains('focused')).toBe(true);
+        vi.advanceTimersByTime(100);
+        sidebar.handleAction('down'); // held 700ms: step 3 -> 11 (last)
+        expect(items()[11].classList.contains('focused')).toBe(true);
+      } finally {
+        channels.length = originalLength;
+      }
+    });
+
+    it('accelerates held down repeats in the groups pane', () => {
+      const originalLength = channels.length;
+      try {
+        for (let i = 0; i < 9; i++) {
+          channels.push({
+            id: `g${i}`, name: `Extra ${i}`, logo: '', group: `Group ${i}`, url: '',
+            extras: null, playlistIds: ['PL1'], catchup: '', catchupSource: '', catchupDays: 0,
+          });
+        }
+        sidebar.refresh();
+        sidebar.handleAction('left'); // open groups at index 0
+        expect(groupItems()[0].classList.contains('focused')).toBe(true);
+
+        sidebar.handleAction('down'); // -> 1 (step 1)
+        for (let i = 0; i < 6; i++) {
+          vi.advanceTimersByTime(100);
+          sidebar.handleAction('down'); // autorepeat at step 1 -> 7
+        }
+        vi.advanceTimersByTime(100);
+        sidebar.handleAction('down'); // held 700ms: step 3 -> 10
+        expect(groupItems()[10].classList.contains('focused')).toBe(true);
+      } finally {
+        channels.length = originalLength;
+      }
+    });
+
     it('up from the top channel highlights the search box (no caret)', () => {
       const tabs = PlaylistService.playlistTabs.slice();
       PlaylistService.playlistTabs.splice(1);

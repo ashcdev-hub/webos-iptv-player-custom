@@ -64,6 +64,34 @@ building a player from scratch (weeks of work the forks already do).
   cache is busted on save). An empty app-settings patch still gets
   acknowledged — a regression test covers this.
 
+### Live category prefix rule
+
+- When an Xtream account has no manual Live filter, `PlaylistService`
+  derives the Live include filter each refresh from the category names
+  starting with one of `CONFIG.XTREAM.LIVE_CATEGORY_PREFIXES`
+  (`src/config.ts`). A stored manual Live filter overrides the rule.
+- The rule applies only when at least one panel category uses the
+  prefixes; a panel with a different naming scheme loads unfiltered
+  instead of empty. New matching categories appear automatically and
+  do not raise the review badge/toast. Movies/Series are unaffected.
+- The config order doubles as the group display priority: when the
+  prefix rule is active, loaded channels are stable-sorted by that
+  rank (provider order preserved within a prefix and group), so the
+  sidebar and Guide list those groups first. A user-customised group
+  order still ranks ahead of it. The sorted order is what gets cached;
+  a still-fresh cache written before a sort existed keeps its old
+  order until the next network refresh or **Refresh All Data**.
+
+### Held Up/Down scrolling
+
+- Holding Up/Down in the Live channel list, the sidebar's channel and
+  group panes, and favorite management accelerates autorepeat steps
+  from 1 row to 3, then 6, then 12 as the held burst runs longer.
+- A burst continues only while same-direction repeats arrive within
+  250 ms, so deliberate single taps and CH+/CH- still move one row.
+  Accelerated virtual-list moves clamp at the ends instead of
+  overshooting into the footer or tab bar.
+
 ### Black & White theme
 
 - New built-in theme `black-white`: pure-black backgrounds at every

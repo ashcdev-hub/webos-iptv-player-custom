@@ -30,6 +30,7 @@ import { isIndexRetryPending } from '../workers/index-retry';
 import { createLogger } from '../utils/logger';
 import { ChannelHealthService } from '../services/channel-health';
 import { Focus, type FocusScope, type Via } from '../navigation/focus-scope';
+import { NavRepeatAccelerator } from '../navigation/key-repeat';
 import { InputMode } from '../navigation/input-mode';
 import { positionRowRing, rowFocusLayer } from '../navigation/row-focus-band';
 
@@ -79,6 +80,7 @@ export class Sidebar {
   private cancelHide: (() => void) | null = null;
   private activePane: SidebarPane = 'channels';
   private groupsExpanded = false;
+  private readonly navRepeat = new NavRepeatAccelerator();
   private channelFocusIdx = -1; // -1 here means the search box is focused
   private sourceFocusIdx = 0;
   private groupFocusIdx = 0;
@@ -331,6 +333,7 @@ export class Sidebar {
 
   // Updates the pane state; true when focus should then be painted.
   private applyAction(action: Action): boolean {
+    if (action !== 'up' && action !== 'down') this.navRepeat.reset();
     if (this.activePane === 'sources') return this.handleSourceAction(action);
 
     // Left/Right still run after a resume so they don't reveal a stale row.
@@ -376,13 +379,19 @@ export class Sidebar {
         this.focusActiveSource();
         return true;
       }
-      this.channelFocusIdx = this.channelFocusIdx <= 0 ? -1 : this.channelFocusIdx - 1;
+      const step = action === 'up' ? this.navRepeat.step(action) : 1;
+      this.channelFocusIdx = this.channelFocusIdx <= 0
+        ? -1
+        : Math.max(0, this.channelFocusIdx - step);
     } else if (action === 'down' || action === 'channel_down') {
       if (this.channelFocusIdx === -1 && this.hasSourceTabs()) {
         this.focusActiveSource();
         return true;
       }
-      if (this.channelFocusIdx < len - 1) this.channelFocusIdx += 1;
+      if (this.channelFocusIdx < len - 1) {
+        const step = action === 'down' ? this.navRepeat.step(action) : 1;
+        this.channelFocusIdx = Math.min(len - 1, this.channelFocusIdx + step);
+      }
     } else if (action === 'select') {
       const entry = this.getChannelEntry(this.channelFocusIdx);
       if (entry) this.selectEntry(entry);
@@ -424,10 +433,11 @@ export class Sidebar {
   private handleGroupAction(action: Action): boolean {
     const groups = this.getGroups();
     this.resetTimer();
+    const step = action === 'up' || action === 'down' ? this.navRepeat.step(action) : 1;
     if (action === 'up' || action === 'channel_up') {
-      this.groupFocusIdx = Math.max(0, this.groupFocusIdx - 1);
+      this.groupFocusIdx = Math.max(0, this.groupFocusIdx - step);
     } else if (action === 'down' || action === 'channel_down') {
-      this.groupFocusIdx = Math.min(groups.length - 1, this.groupFocusIdx + 1);
+      this.groupFocusIdx = Math.min(groups.length - 1, this.groupFocusIdx + step);
     } else if (action === 'select') {
       const group = groups[this.groupFocusIdx];
       if (group) this.selectGroup(group.id);

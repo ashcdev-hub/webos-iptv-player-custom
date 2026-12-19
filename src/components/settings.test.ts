@@ -3821,13 +3821,14 @@ describe('Settings Xtream Live categories', () => {
     xtreamMock.getLiveCategories.mockResolvedValue([]);
   });
 
-  it('shows All on the card when the account has no filter', () => {
+  it('shows the prefix rule on the card when the account has no filter', () => {
     state.playlists = [account()];
     settings.render();
     const btn = button();
     const foot = btn.parentElement!;
     expect(foot.querySelector('.check-xtream')!.nextElementSibling).toBe(btn);
-    expect(btn.querySelector('.xtream-live-categories-value')?.textContent).toBe('All');
+    expect(btn.querySelector('.xtream-live-categories-value')?.textContent)
+      .toBe(CONFIG.XTREAM.LIVE_CATEGORY_PREFIXES.join(' '));
     expect(btn.querySelector('.xtream-live-categories-new')).toBeNull();
   });
 
@@ -3860,6 +3861,12 @@ describe('Settings Xtream Live categories', () => {
     morph(content, liveCategoriesButtonContent({ mode: 'include', ids: ['c1'] }, null));
     expect(content.querySelector('.xtream-live-categories-value')).toBeNull();
     expect(content.textContent).toBe('Live categories');
+  });
+
+  it('falls back to All when the prefix summary is empty', () => {
+    const content = document.createElement('div');
+    morph(content, liveCategoriesButtonContent(undefined, null, undefined, 'liveCategories.title', ''));
+    expect(content.querySelector('.xtream-live-categories-value')?.textContent).toBe('All');
   });
 
   it('keeps the stored filter on save while the server and username are unchanged', () => {

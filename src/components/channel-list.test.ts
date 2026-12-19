@@ -1013,6 +1013,88 @@ describe('ChannelList interaction', () => {
     );
   });
 
+  it('accelerates held down repeats in the channel list', () => {
+    const original = data.raw.slice();
+    vi.useFakeTimers();
+    try {
+      for (let i = 0; i < 20; i++) {
+        data.raw.push({ ...original[0], id: `x${i}`, url: `http://host/x${i}` });
+      }
+      playlistMock.applyCustomization();
+      list.render();
+
+      expect(list.handleAction('down')).toBe(true);
+      expect(ringedEl(container, '.channel-item.focused')?.dataset.channelIndex).toBe('1');
+      for (let i = 0; i < 6; i++) {
+        vi.advanceTimersByTime(100);
+        expect(list.handleAction('down')).toBe(true);
+      }
+      expect(ringedEl(container, '.channel-item.focused')?.dataset.channelIndex).toBe('7');
+      vi.advanceTimersByTime(100);
+      expect(list.handleAction('down')).toBe(true); // held 700ms: step 3
+      expect(ringedEl(container, '.channel-item.focused')?.dataset.channelIndex).toBe('10');
+    } finally {
+      vi.useRealTimers();
+      data.raw.splice(0, data.raw.length, ...original);
+      playlistMock.applyCustomization();
+    }
+  });
+
+  it('clamps a held down burst at the last channel instead of overshooting into the footer', () => {
+    const original = data.raw.slice();
+    vi.useFakeTimers();
+    try {
+      for (let i = 0; i < 5; i++) {
+        data.raw.push({ ...original[0], id: `x${i}`, url: `http://host/x${i}` });
+      }
+      playlistMock.applyCustomization();
+      list.render();
+      const lastIndex = data.raw.length - 1;
+      hover(channelItems()[lastIndex - 1]);
+
+      expect(list.handleAction('down')).toBe(true);
+      expect(ringedEl(container, '.channel-item.focused')?.dataset.channelIndex)
+        .toBe(String(lastIndex));
+      for (let i = 0; i < 7; i++) {
+        vi.advanceTimersByTime(100);
+        list.handleAction('down'); // held burst overshoots, clamps on the last row
+      }
+      expect(ringedEl(container, '.channel-item.focused')?.dataset.channelIndex)
+        .toBe(String(lastIndex));
+    } finally {
+      vi.useRealTimers();
+      data.raw.splice(0, data.raw.length, ...original);
+      playlistMock.applyCustomization();
+    }
+  });
+
+  it('clamps a held up burst at the first channel', () => {
+    const original = data.raw.slice();
+    vi.useFakeTimers();
+    try {
+      for (let i = 0; i < 9; i++) {
+        data.raw.push({ ...original[0], id: `x${i}`, url: `http://host/x${i}` });
+      }
+      playlistMock.applyCustomization();
+      list.render();
+      hover(channelItems()[9]);
+
+      expect(list.handleAction('up')).toBe(true);
+      for (let i = 0; i < 6; i++) {
+        vi.advanceTimersByTime(100);
+        list.handleAction('up');
+      }
+      expect(ringedEl(container, '.channel-item.focused')?.dataset.channelIndex).toBe('2');
+      vi.advanceTimersByTime(100);
+      list.handleAction('up'); // held 700ms: step 3, clamped to the first row
+      expect(ringedEl(container, '.channel-item.focused')?.dataset.channelIndex).toBe('0');
+    } finally {
+      vi.useRealTimers();
+      data.raw.splice(0, data.raw.length, ...original);
+      playlistMock.applyCustomization();
+    }
+  });
+
   it('follows the visual source, group, channel order', () => {
     playlistMock.playlistTabs = [
       { id: 'a', name: 'A' },

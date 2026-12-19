@@ -10,6 +10,7 @@ import type {
 } from '../types';
 import { UNCATEGORIZED_GROUP } from '../types';
 import { SpatialNav, isFocusMove } from '../navigation/spatial-nav';
+import { NavRepeatAccelerator } from '../navigation/key-repeat';
 import { KeyHandler } from '../navigation/key-handler';
 import { InputMode } from '../navigation/input-mode';
 import { positionRowRing, rowFocusLayer } from '../navigation/row-focus-band';
@@ -90,6 +91,7 @@ export class ChannelList {
   private onListFocus: () => void;
   private getPreviewHintState: () => PreviewHintState;
   private nav: SpatialNav;
+  private readonly navRepeat = new NavRepeatAccelerator();
   private editor: ChannelListEditor;
   private currentGroup: ChannelGroupId = 'builtin:all';
   // The selected group a load still arriving has not reached yet.
@@ -238,7 +240,10 @@ export class ChannelList {
     });
     this.editor = new ChannelListEditor(container, this.nav, {
       render: () => this.render(),
-      stepChannelList: (action) => this.stepChannelList(action),
+      stepChannelList: action => this.stepChannelList(
+        action,
+        action === 'up' || action === 'down' ? this.navRepeat.step(action) : 1,
+      ),
       onEnterManagement,
       onChannelsChanged: () => this.onChannelsChanged(),
       onEpgMappingChanged,
@@ -723,10 +728,17 @@ export class ChannelList {
   }
 
   private dispatchAction(action: Action, event?: NumberEvent): boolean {
+    if (action !== 'up' && action !== 'down') this.navRepeat.reset();
     if (this.pendingRow) {
       if (action === 'up' || action === 'down' || action === 'channel_up' || action === 'channel_down') {
-        const delta = action === 'up' || action === 'channel_up' ? -1 : 1;
-        if (this.moveToVirtualRow(this.pendingRow.list, this.pendingRow.position + delta)) return true;
+        const direction = action === 'up' || action === 'channel_up' ? -1 : 1;
+        const step = action === 'up' || action === 'down' ? this.navRepeat.step(action) : 1;
+        const target = this.clampVirtualPosition(
+          this.pendingRow.list,
+          this.pendingRow.position + direction * step,
+        );
+        if (target !== this.pendingRow.position
+          && this.moveToVirtualRow(this.pendingRow.list, target)) return true;
       }
       // Activation and region handoffs need the actual final row.
       this.render(false);
@@ -755,8 +767,9 @@ export class ChannelList {
 
     switch (action) {
       case 'up':
-      case 'down':
-        if (this.stepChannelList(action)) return true;
+      case 'down': {
+        if (this.stepChannelList(action, this.navRepeat.step(action))) return true;
+        this.navRepeat.reset();
         // Above the sidebar's top sits the tab bar, never the channel list.
         if (action === 'up' && this.nav.focused?.closest('.sidebar')) {
           const edit = this.container.querySelector<HTMLElement>('[data-edit-channels]');
@@ -765,6 +778,7 @@ export class ChannelList {
           return true;
         }
         return this.nav.move(action);
+      }
       case 'left':
         return this.nav.move(action);
       case 'right':
@@ -1439,8 +1453,8 @@ export class ChannelList {
 
   // Up/Down/CH+/CH- within the list and its footer; false leaves the move
   // to SpatialNav.
-  private stepChannelList(action: 'up' | 'down' | 'channel_up' | 'channel_down'): boolean {
-    if (this.moveVirtualFocus(action === 'up' || action === 'channel_up' ? -1 : 1)) return true;
+  private stepChannelList(action: 'up' | 'down' | 'channel_up' | 'channel_down', step = 1): boolean {
+    if (this.moveVirtualFocus(action === 'up' || action === 'channel_up' ? -step : step)) return true;
     if (action === 'channel_up' || action === 'channel_down') return this.atChannelListEnd();
     if (action === 'up') return this.focusRowAboveFooter();
     if (!this.atChannelListEnd()) return false;
@@ -1461,25 +1475,38 @@ export class ChannelList {
     return focused.dataset.listPosition !== undefined || !!focused.closest('.edit-hints');
   }
 
+  private clampVirtualPosition(list: RowList, position: number): number {
+    const length = list === 'group'
+      ? this.getGroupEntries().length
+      : this.currentGroup === 'builtin:recently-watched'
+        ? this.recentItems.length
+        : PlaylistService.getGroupCount(this.currentGroup, this.currentPlaylist || undefined);
+    return length > 0 ? Math.max(0, Math.min(length - 1, position)) : position;
+  }
+
   private moveVirtualFocus(delta: number): boolean {
     if (this.resumeScrolledAway()) return true;
     const focused = this.nav.focused;
     const rawGroupPosition = focused?.dataset.groupPosition;
     if (rawGroupPosition !== undefined) {
-      return this.moveToVirtualRow('group', parseInt(rawGroupPosition, 10) + delta);
+      const position = parseInt(rawGroupPosition, 10);
+      const target = this.clampVirtualPosition('group', position + delta);
+      return target !== position && this.moveToVirtualRow('group', target);
     }
     const rawPosition = focused?.dataset.listPosition;
     if (rawPosition === undefined) return false;
     const position = parseInt(rawPosition, 10);
+    const target = this.clampVirtualPosition('channel', position + delta);
+    if (target === position) return false;
     if (this.currentGroup === 'builtin:recently-watched') {
-      const target = this.container.querySelector<HTMLElement>(
-        `.channel-main [data-list-position="${String(position + delta)}"]`,
+      const row = this.container.querySelector<HTMLElement>(
+        `.channel-main [data-list-position="${String(target)}"]`,
       );
-      if (!target) return false;
-      this.nav.focus(target);
+      if (!row) return false;
+      this.nav.focus(row);
       return true;
     }
-    return this.moveToVirtualRow('channel', position + delta);
+    return this.moveToVirtualRow('channel', target);
   }
 
   private moveToVirtualRow(list: RowList, position: number): boolean {
